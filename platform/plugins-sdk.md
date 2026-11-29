@@ -105,6 +105,10 @@ Plugins don't run code on the server. To remind someone, create a task or time b
 
 `lc.connections.request('strava', { method: 'GET', url: 'https://www.strava.com/api/v3/athlete/activities' })`: Life Console adds the saved key on the server, only for the site it was saved for, and returns the response. Plugins never see keys.
 
+## Public data from the internet
+
+`lc.net.get('https://query1.finance.yahoo.com/v8/finance/chart/VT?interval=1mo&range=5y')` → `{ status, type, json }` (or `text`): public data from a site the plugin names in `says.internet`, which the person sees at install. Most data sites don't let other web pages read them, so the server fetches for the plugin: GET over https, only the hosts the installed, switched-on version declares (exact names), never a private address, nothing of the person sent (no cookies or keys), answers up to 2 MB, the same address within 15 minutes answered from a cache. The workshop preview has no internet: `lc.net.get` throws there, so save what you fetch as records and draw from those. Sites that need your account go through connections instead.
+
 ## Consent declarations
 
 What a person sees at install comes from the manifest and the registry: name, author, version, `replaces`, `says`, automated check results, reports. Updates show what changed, with new sites and new replacements highlighted.

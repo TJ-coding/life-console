@@ -74,6 +74,7 @@ async function run({ code, files, name }) {
     emit: (ev, p) => { if (taxonomy.events.has(ev)) emit(ev, { ...p, by: pkg }) },
     vocabulary: () => taxonomy,
     ui: { toast: (m) => post({ type: 'toast', text: String(m).slice(0, 200) }), navigate: () => {}, theme: () => document.documentElement.dataset.theme || 'dark' },
+    net: { get: async () => { throw new Error('No internet in the preview: it uses demo data (installed, lc.net.get works for the sites in says.internet)') } },
     connections: { request: async () => { throw new Error('Connections are off in the preview (no network): it uses demo data') } },
   })
   const SLOT_NAMES = { 'today.card': 'Today', 'week.strip': 'Plan week', 'strategy.plan': 'a strategic plan', 'todo.panel': 'a todo', 'settings.section': 'Settings' }

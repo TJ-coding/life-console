@@ -62,7 +62,7 @@ export function checkCode(code, says = {}) {
   const hosts = [...new Set([...code.matchAll(/https?:\/\/([a-z0-9.-]+\.[a-z]{2,})(?::\d+)?/gi)].map((m) => m[1].toLowerCase()))]
     .filter((h) => !['www.w3.org', 'schema.org', 'life-console.dev'].includes(h))
   const undeclared = hosts.filter((h) => !declared.has(h))
-  const usesNet = hit(/\bfetch\s*\(|XMLHttpRequest|WebSocket\s*\(|EventSource\s*\(|navigator\.sendBeacon|new\s+Image\s*\(/)
+  const usesNet = hit(/\bfetch\s*\(|\.net\.get\s*\(|XMLHttpRequest|WebSocket\s*\(|EventSource\s*\(|navigator\.sendBeacon|new\s+Image\s*\(/)
   if (undeclared.length) flag(warnings, 'undeclared-sites', `talks to sites it doesn't mention: ${undeclared.slice(0, 5).join(', ')}`)
   else if (usesNet && !declared.size) flag(warnings, 'undeclared-sites', "uses the network but doesn't say which sites")
   else flag(passed, 'undeclared-sites', declared.size ? `talks only to ${[...declared].join(', ')}` : 'no network use')

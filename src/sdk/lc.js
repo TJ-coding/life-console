@@ -69,6 +69,16 @@ export function makeLc(pluginId) {
       navigate: (path) => routerRef?.push(path),
       theme: () => document.documentElement.dataset.theme,
     }),
+    net: Object.freeze({
+      /** Public data from a site this plugin's manifest names in says.internet: the server fetches it (most data
+       *  sites don't let web pages read them directly). GET, https, cached 15 minutes. → { status, type, json | text } */
+      async get(url) {
+        const r = await fetch('/api/net/fetch', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: String(url), plugin: pluginId }) })
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(j.error || `fetch failed (${r.status})`)
+        return j
+      },
+    }),
     connections: Object.freeze({
       /** Use a saved connection (the vault): the server adds the key, only for the site it was saved for. */
       async request(name, { method = 'GET', url, body } = {}) {

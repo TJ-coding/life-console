@@ -63,6 +63,8 @@ lc.data.update(ref, patch) (on core records only your own fields: { x: { <namesp
 lc.data.upsert(type, { source, externalId }, fields) · lc.data.delete(ref) · lc.data.relate(from, link, to) · lc.data.links(ref)
 Records come back with .ref ('<type>/<id>'). lc.on(event, fn) returns an unsubscribe function. lc.emit(event, payload) for your own events.
 lc.ui.toast(text) · lc.ui.navigate('/#/…') · lc.connections.request(name, { method, url, body }) (the server adds the saved key).
+lc.net.get(url) → { status, type, json | text }: public data (prices, rates) from a site listed in says.internet; the server fetches it
+(GET, https, cached 15 min). Not in the preview (it throws there): save what you fetch as records and show those, so the page works offline too.
 Never read localStorage, /api/state or the app's internals.
 
 ## Vocabulary (use before you make; extend before you fork)

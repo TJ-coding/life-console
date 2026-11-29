@@ -70,6 +70,7 @@ Each phase ships on its own and needs the owner's go-ahead. Order agreed: phases
 | Plugin registry (server) | `server/registry.mjs` | `test/plugins.test.mjs` |
 | Trusted page, consent | `server/consent.mjs` (`/trust`, `/trust/oauth`) | `test/plugins.test.mjs`, `test/opendata.test.mjs` |
 | Vault, connections, OAuth | `server/vault.mjs`, `server/oauth.mjs` | `test/plugins.test.mjs` |
+| Internet for extensions (`lc.net.get`): public data from the sites `says.internet` names, fetched by the server (no CORS), installed + switched-on version only, https GET, no private addresses (checked on the connection), 2 MB, 15 min cache. Not a boundary between in-page extensions; keys go through connections | `server/netfetch.mjs`, `POST /api/net/fetch` | `test/netfetch.test.mjs`, `test/plugins.test.mjs` |
 | Plugins screen, workshop, sharing screen | `src/views/PluginsHub.vue`, `Workshop.vue` (+ `preview.html`, `src/preview/main.js`), `Sharing.vue`, `modules/plugins/` | Chrome end to end (manual script) |
 | Solid pod | `server/pod.mjs` (`/pods/<handle>/`) | `test/opendata.test.mjs` |
 | ActivityPub | `server/federation.mjs` (`/.well-known/webfinger`, `/u/<handle>`, inbox, records) | `test/opendata.test.mjs` (two servers) |

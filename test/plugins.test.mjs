@@ -212,6 +212,10 @@ test('registry: likes, installs counted once, and the owner edits the listing or
   assert.equal((await bob('DELETE', '/api/registry/plugins/alice/streaks/like', {})).body.likes, 0)
   // installs count people, not updates
   await confirm(bob, `do=install&pkg=alice/streaks&hash=${pub.body.hash}`)
+  // internet for extensions (server/netfetch.mjs): only sites the installed version declares (streaks declares none)
+  assert.equal((await bob('POST', '/api/net/fetch', { plugin: 'alice/streaks', url: 'https://fred.stlouisfed.org/x' })).status, 403, 'a site it does not declare')
+  assert.equal((await alice('POST', '/api/net/fetch', { plugin: 'alice/streaks', url: 'https://fred.stlouisfed.org/x' })).status, 403, 'not installed for this account')
+  assert.equal((await bob('POST', '/api/net/fetch', { plugin: 'alice/streaks', url: 'http://fred.stlouisfed.org/x' })).status, 400, 'https only')
   const v2 = await alice('POST', '/api/registry/publish', { name: 'alice/streaks', code: CODE.replace('Habits', 'Streaks 2'), visibility: 'public' })
   await confirm(bob, `do=install&pkg=alice/streaks&hash=${v2.body.hash}`)
   card = (await bob('GET', '/api/registry/plugins?q=streaks')).body.plugins.find((p) => p.name === 'alice/streaks')

@@ -1,8 +1,8 @@
 // HTTP layer: static app + JSON API. Built as a factory so tests can run it against a scratch DB.
 import fs from 'node:fs'
 import path from 'node:path'
-import { eq, sql } from 'drizzle-orm'
-import { users } from './db/schema.js'
+import { and, eq, sql } from 'drizzle-orm'
+import { users, pluginInstalls, pluginVersions } from './db/schema.js'
 import { COOKIE, parseCookies, createAuth, createLimiter, publicUser, normEmail, verifyPassword, burnPasswordCheck, httpError } from './auth.mjs'
 import { createPlanner } from './planner.mjs'
 import { createPush } from './push.mjs'
@@ -16,6 +16,7 @@ import { createGoogle } from './google.mjs'
 import { createSignups } from './signups.mjs'
 import { createRegistry } from './registry.mjs'
 import { createVault } from './vault.mjs'
+import { createNet } from './netfetch.mjs'
 import { createConsent, TRUST_HEADERS, CLAUDE_TOKEN } from './consent.mjs'
 import { createWorkshopLive } from './workshop-live.mjs'
 import { createMcp, staticCheck } from './mcp.mjs'
@@ -98,6 +99,16 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
   const issues = createIssues(db)
   const registry = createRegistry(db, { log, upstream: cfg.registryUpstream })
   const vault = createVault(db, cfg)
+  // internet for extensions: only the sites the installed, switched-on version declares (server/netfetch.mjs)
+  const net = createNet({
+    sitesOf: async (uid, plugin) => {
+      const [row] = await db.select({ manifest: pluginVersions.manifest, pulled: pluginVersions.pulled }).from(pluginInstalls)
+        .innerJoin(pluginVersions, eq(pluginVersions.hash, pluginInstalls.hash))
+        .where(and(eq(pluginInstalls.userId, uid), eq(pluginInstalls.packageName, String(plugin)), eq(pluginInstalls.enabled, true)))
+      if (!row || row.pulled) return null
+      return Array.isArray(row.manifest?.says?.internet) ? row.manifest.says.internet : []
+    },
+  })
   const siteOf = (req) => cfg.appUrl || `http://${req?.headers?.host ?? 'localhost'}`
   const pods = createPods(db, { log, siteFor: siteOf })
   const fed = createFederation(db, { planner, cfg, log, siteOf, onSharesChanged: (user, req) => mirrorSoon(user, req) })
@@ -382,6 +393,10 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
       }
       case 'GET /api/connections':
         return send(res, 200, { on: vault.on, connections: await vault.list(uid), providers: Object.values(cfg.oauthProviders ?? {}).map((p) => ({ name: p.name, title: p.title, site: p.site })) })
+      case 'POST /api/net/fetch': { // an extension's public-data fetch from a site it declares
+        limit(`net:${uid}`, 120, 60000)
+        return send(res, 200, await net.fetchFor(uid, await body(req, 8 * 1024)))
+      }
       case 'POST /api/connections/request': {
         limit(`conn:${uid}`, 120, 60000)
         return send(res, 200, await vault.request(uid, await body(req, 128 * 1024)))
