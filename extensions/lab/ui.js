@@ -178,6 +178,7 @@ export const STYLES = `
 /* ── the page ── */
 export function mountPage(el, lc, { query = {} } = {}) {
   const m = makeModel(lc)
+  try { m.reconcile() } catch (e) { console.warn('lab: reconcile', e) }
   const url = (id, download = false) => (id ? lc.files.url(id, { download }) : '')
   /** Rows of an uploaded CSV/TSV, read once (by file id). */
   const csvRows = new Map()

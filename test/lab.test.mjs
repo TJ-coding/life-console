@@ -92,6 +92,29 @@ test('lab: a typed or pasted table is evidence kept in the record', () => {
   assert.equal(m.supporting(q.ref).length, 1)
 })
 
+test('lab: reconcile picks up changes made elsewhere (an agent over MCP): done, deadline, evidence kind', () => {
+  const { m, state } = setup()
+  const q = m.addQuestion(m.addProject('P').ref, 'Q')
+  const x = m.addExperiment(q.ref, 'X')
+  const ev = m.addTable(x, { rows: [['a']] })
+  // as change_extension_data would write them: plain fields, no deadline
+  const xr = state.entities.find((r) => r.id === x.id)
+  Object.assign(xr, { due: '2027-01-15', status: 'running' })
+  const er = state.entities.find((r) => r.id === ev.id)
+  Object.assign(er, { rows: undefined, kind: undefined, fileId: 'f9', mime: 'image/png', name: 'fig.png' })
+  m.reconcile()
+  assert.equal(state.deadlines.length, 1)
+  assert.equal(state.deadlines[0].due, '2027-01-15T23:59')
+  assert.equal(m.get(ev.ref).kind, 'figure')
+  Object.assign(state.entities.find((r) => r.id === x.id), { status: 'done' })
+  m.reconcile()
+  assert.equal(m.get(x.ref).done, true)
+  assert.equal(state.deadlines.length, 0, 'a done experiment has no deadline')
+  const before = JSON.stringify(state)
+  m.reconcile()
+  assert.equal(JSON.stringify(state), before, 'nothing to do: nothing written')
+})
+
 test('lab: LaTeX for figures and tables; CSV with quotes; kinds', () => {
   assert.equal(tex('50% of a_b & {c}'), '50\\% of a\\_b \\& \\{c\\}')
   assert.equal(slug('Loss vs. steps (Llama)'), 'loss-vs-steps-llama')

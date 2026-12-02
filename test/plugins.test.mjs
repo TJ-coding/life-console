@@ -659,6 +659,71 @@ test("an extension's data over MCP: read and change its own records with planner
   assert.equal((await t('extension_data', { name: pkg })).isError, true)
 })
 
+test("an extension's links, notes for agents and files over MCP", async () => {
+  const hal = client()
+  await hal('POST', '/api/auth/signup', { email: 'extlinks-hal@x.test', password: 'pw-extlinks-1234' }, OWN_IP)
+  const notes = 'lab.Q {title}: link Q partOf lab.P'
+  const pub = await hal('POST', '/api/registry/publish', { name: 'lab', code: CODE.replace("title: 'Habits'", "title: 'Lab'").replaceAll('habits.', 'lab.'), visibility: 'private', manifest: { title: 'Lab', agents: notes } })
+  assert.equal(pub.status, 201, JSON.stringify(pub.body))
+  const pkg = `${(await hal('GET', '/api/auth/me')).body.user.handle}/lab`
+  const state = { schemaVersion: 2, settings: { timezone: 'UTC' }, todos: [{ id: 'T-7', title: 'Run it', done: false }], deadlines: [], plans: [{ id: 'SP-01', title: 'PhD', psgs: [], sigs: [] }], relations: [], entities: [
+    { id: 'p1', type: 'lab.P', by: pkg, title: 'Project', createdAt: 'x', updatedAt: 'x' },
+    { id: 'o1', type: 'other.Thing', by: 'someone/other', title: 'Not yours', createdAt: 'x', updatedAt: 'x' },
+  ] }
+  assert.equal((await hal('PUT', '/api/state', { state, baseVersion: 0 })).status, 200)
+  await confirm(hal, `do=install&pkg=${pkg}&hash=${pub.body.hash}`)
+  const tok = await mcpToken(hal)
+  await confirm(hal, 'do=claude-planner')
+  const t = async (name, args) => { const r = await mcpTool(tok, name, args); return { ...r, text: r.content[0].text } }
+
+  assert.match((await t('extension_data', { name: pkg })).text, /Notes from .*\nlab\.Q \{title\}: link Q partOf lab\.P/, "the extension's notes come first")
+
+  // create and link in one call; a todo and a plan by their usual ids
+  const made = await t('change_extension_data', { name: pkg, changes: [
+    { op: 'create', type: 'Q', as: 'q', fields: { title: 'Why?' } },
+    { op: 'link', from: '$q', link: 'partOf', to: 'lab.P/p1' },
+    { op: 'link', from: 'core.Todo/T-7', link: 'serves', to: '$q' },
+    { op: 'link', from: 'lab.P/p1', link: 'serves', to: 'core.Plan/SP-01' },
+  ] })
+  assert.equal(made.isError, undefined, made.text)
+  let doc = (await hal('GET', '/api/state')).body.state
+  const q = doc.entities.find((r) => r.title === 'Why?')
+  const uid = doc.todos[0].uid
+  assert.ok(uid, 'the todo got a stable uid')
+  assert.deepEqual(doc.relations.map((l) => `${l.s} ${l.p} ${l.o} ${l.by}`).sort(), [
+    `core.Todo/~${uid} serves lab.Q/${q.id} ${pkg}`, `lab.P/p1 serves core.Plan/~${doc.plans[0].uid} ${pkg}`, `lab.Q/${q.id} partOf lab.P/p1 ${pkg}`,
+  ].sort())
+  const read = (await t('extension_data', { name: pkg })).text
+  assert.match(read, new RegExp(`lab\\.Q/${q.id} .*links: partOf→lab\\.P/p1, serves←core\\.Todo/T-7`), read)
+
+  // links need one end of its own, a known link, records that exist; all or none
+  for (const changes of [
+    [{ op: 'link', from: 'core.Todo/T-7', link: 'serves', to: 'core.Plan/SP-01' }],
+    [{ op: 'link', from: 'lab.P/p1', link: 'owns', to: 'lab.P/p1' }],
+    [{ op: 'link', from: 'lab.P/p1', link: 'about', to: 'other.Thing/o1' }],
+    [{ op: 'link', from: 'lab.P/p1', link: 'about', to: 'core.Todo/T-404' }],
+    [{ op: 'create', type: 'Q', fields: { title: 'Ghost' } }, { op: 'link', from: '$nope', link: 'partOf', to: 'lab.P/p1' }],
+  ]) assert.equal((await t('change_extension_data', { name: pkg, changes })).isError, true, JSON.stringify(changes))
+  assert.equal((await hal('GET', '/api/state')).body.state.entities.some((r) => r.title === 'Ghost'), false)
+
+  // unlink, and deleting a record takes its links
+  assert.match((await t('change_extension_data', { name: pkg, changes: [{ op: 'unlink', from: 'lab.P/p1', link: 'serves', to: 'core.Plan/SP-01' }] })).text, /Unlinked/)
+  await t('change_extension_data', { name: pkg, changes: [{ op: 'delete', ref: `lab.Q/${q.id}` }] })
+  doc = (await hal('GET', '/api/state')).body.state
+  assert.deepEqual(doc.relations, [])
+
+  // files: upload as the extension would, then list
+  const png = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')
+  assert.match((await t('add_extension_file', { name: pkg, file_name: 'fig.png', data: png })).text, /Saved fig\.png \(image\/png, 8 bytes\) as file \S+\./)
+  assert.match((await t('add_extension_file', { name: pkg, file_name: 'acc.csv', text: 'a,b\n1,2\n' })).text, /text\/csv/)
+  const listed = (await t('extension_files', { name: pkg })).text
+  assert.match(listed, /^2 files/)
+  assert.match(listed, /fig\.png \(image\/png, 8 bytes\)/)
+  assert.equal((await t('add_extension_file', { name: 'someone/else', file_name: 'x.txt', text: 'x' })).isError, true)
+  await confirm(hal, 'do=claude-planner-off')
+  assert.equal((await t('extension_files', { name: pkg })).isError, true, 'files need planner access too')
+})
+
 test('workshop drafts are checked on the server when no workshop is open', async () => {
   const fay = client()
   await fay('POST', '/api/auth/signup', { email: 'static-fay@x.test', password: 'pw-static-1234' }, OWN_IP)

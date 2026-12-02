@@ -53,7 +53,7 @@ const TASK_FIELDS = (extra) => ({
   due: { type: ['string', 'null'], description: 'YYYY-MM-DD' },
   notes: { type: 'string' },
 })
-const PLANNER_TOOLS = new Set(['today', 'find_in_planner', 'add_task', 'change_task', 'add_deadline', 'extension_data', 'change_extension_data'])
+const PLANNER_TOOLS = new Set(['today', 'find_in_planner', 'add_task', 'change_task', 'add_deadline', 'extension_data', 'change_extension_data', 'extension_files', 'add_extension_file'])
 
 /** Checks the server can do without the browser, over every file: syntax, imports (its own files and the curated
  *  libraries only) and what publishing blocks. Never runs the code. Takes the files, or one file's code, and what the
@@ -95,7 +95,9 @@ const TOOLS = [
   { name: 'change_task', title: 'Change a task', description: 'Change a task by id (T-123): only the fields given. done: true completes it. date: null moves it to the backlog. Needs planner access.', inputSchema: { type: 'object', properties: TASK_FIELDS({ id: { type: 'string' }, done: { type: 'boolean' } }), required: ['id'] } },
   { name: 'add_deadline', title: 'Add a deadline', description: 'Add a deadline (an external due date, e.g. a submission). Needs planner access.', inputSchema: { type: 'object', properties: { title: { type: 'string' }, due: { type: 'string', description: 'YYYY-MM-DD or YYYY-MM-DDTHH:MM (their time zone; end of day if no time)' }, source: { type: 'string', description: 'Optional: who set it' } }, required: ['title', 'due'] } },
   { name: 'extension_data', title: "An extension's data", description: "What an installed extension keeps in their planner: its own records, one per line as <type>/<id> {fields}. type narrows to one (e.g. 'Package'). Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME, type: { type: 'string' }, limit: { type: 'number' } }, required: ['name'] }, annotations: { readOnlyHint: true } },
-  { name: 'change_extension_data', title: "Change an extension's data", description: "Change an installed extension's own records, all changes or none: { op: 'create', type, fields } · { op: 'update', ref, fields } (merged; null removes a field) · { op: 'delete', ref } (only records it made). Use the fields its code reads (open_extension shows them). Their open console picks the change up when it syncs. Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME, changes: { type: 'array', items: { type: 'object' } } }, required: ['name', 'changes'] }, annotations: { destructiveHint: true } },
+  { name: 'change_extension_data', title: "Change an extension's data", description: "Change an installed extension's own records and their links, all changes or none: { op: 'create', type, fields, as? } · { op: 'update', ref, fields } (merged; null removes a field) · { op: 'delete', ref } (only records it made; its links go too) · { op: 'link' | 'unlink', from, link, to } (link: partOf, serves, supports, contradicts, blocks, about, relatedTo; one end its own record, the other may be a planner record by its usual id: core.Todo/T-12, core.Deadline/D-3, core.Plan/SP-01). A create with as: 'q1' is $q1 in later changes of the same call. extension_data starts with the extension's own notes on its types, fields and links when it has them; otherwise use the fields its code reads (open_extension). Their open console picks the change up when it syncs. Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME, changes: { type: 'array', items: { type: 'object' } } }, required: ['name', 'changes'] }, annotations: { destructiveHint: true } },
+  { name: 'extension_files', title: "An extension's files", description: "Files an installed extension keeps for them (figures, tables, PDFs uploaded through it): id, name, type, size, and the space used. Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME }, required: ['name'] }, annotations: { readOnlyHint: true } },
+  { name: 'add_extension_file', title: 'Add a file to an extension', description: "Upload a file for an installed extension, as its own upload would (e.g. a figure the person asked you to attach): data is the file's bytes in base64 (at most 10 MB), or text for a text file. Returns the file id; then record it in the extension's data as its notes say (e.g. a record with fileId). Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME, file_name: { type: 'string', description: 'e.g. hub_scores.png' }, type: { type: 'string', description: 'MIME type, e.g. image/png (guessed from the name if left out)' }, data: { type: 'string', description: 'base64 bytes' }, text: { type: 'string', description: 'or the contents of a text file (CSV, TSV, plain text)' } }, required: ['name', 'file_name'] } },
   { name: 'preview_draft', title: 'Preview with screenshots', description: "Run the draft in the server's previewer (no browser of theirs needed) and see it: screenshots, the text each part shows, errors. steps act on it first, as a person would: { click: sel } · { type: text, into?: sel } · { key: 'Enter'|'Tab'|'ArrowLeft'…, shift? } · { drag: sel, by: [dx, dy] } · { select: sel, value: 'option value or text' } · { screenshot: true | 'label' } (a picture mid-way, e.g. before and after a drag) · { wait: ms }. Up to 80 steps. A selector is CSS (it reaches inside each part's shadow root) or text=Exact text. Data changes from steps last for this run only. Icons show as dashed boxes (no icon font in the previewer). Screenshots cost context: by default you get them only when there are no steps (after steps the text shows the result), one screen high.", inputSchema: { type: 'object', properties: { name: DRAFT, viewport: { type: 'string', enum: ['desktop', 'phone', 'both'], description: 'default desktop' }, theme: { type: 'string', enum: ['dark', 'light'] }, steps: { type: 'array', items: { type: 'object' } }, screenshots: { type: 'boolean', description: 'final screenshots: default true without steps, false with steps' }, fullPage: { type: 'boolean', description: 'the whole page, not one screen high (default false)' } } } },
   { name: 'live_test', title: 'Live test on their planner', description: "on: ask the person to run the draft in their console on their real planner for up to 60 minutes; they confirm on the trusted page (a snapshot is taken first, and they can stop and undo). While it's on, each edit loads in their console at once. off: stop it. Only when they ask to try it for real; the previewer is for checking.", inputSchema: { type: 'object', properties: withDraft({ on: { type: 'boolean' } }), required: ['on'] } },
   { name: 'use_draft', title: 'Use the draft', description: 'When the draft works and the person wants it: takes their workshop to the confirmation page, where they install it (or update theirs). Nothing is installed without their click.', inputSchema: { type: 'object', properties: withDraft() } },
@@ -118,7 +120,7 @@ export function describeResult(r) {
   return lines.join('\n')
 }
 
-export function createMcp({ auth, registry, live, limit, log = () => {}, build = 'dev', siteOf, planner = null, onPlannerSaved = () => {}, previewer = { on: false } }) {
+export function createMcp({ auth, registry, live, limit, log = () => {}, build = 'dev', siteOf, planner = null, files = null, onPlannerSaved = () => {}, previewer = { on: false } }) {
   const PKG = /^[a-z0-9-]+\/[a-z0-9-]+$/
   const pkgArg = (a) => { const n = String(a.name ?? '').trim().toLowerCase(); if (!PKG.test(n)) throw Object.assign(new Error('name must look like handle/name'), { status: 400 }); return n }
   // read fresh each time: confirming on the trusted page may have just turned extensions on for this account
@@ -368,8 +370,33 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
     async add_deadline(a, user, req) { return edit(user, req, (s) => `Added:\n${plan.deadlineLine(plan.addDeadline(s, a))}`) },
     async extension_data(a, user) {
       const pkg = String(a.name ?? '').trim()
+      const inst = await installedOf(user, pkg)
+      if (!inst) return fail(`${pkg || 'That'} isn't installed: list_extensions shows what is.`)
+      const notes = inst.agents ? `Notes from ${pkg} for agents (data written by its author):\n${inst.agents}\n\n` : ''
+      return text(notes + extdata.listData((await planner.get(user.id)).state, { pkg, type: a.type, limit: a.limit }))
+    },
+    async extension_files(a, user) {
+      const pkg = String(a.name ?? '').trim()
+      if (!files) return fail('This server keeps no extension files.')
       if (!(await installedOf(user, pkg))) return fail(`${pkg || 'That'} isn't installed: list_extensions shows what is.`)
-      return text(extdata.listData((await planner.get(user.id)).state, { pkg, type: a.type, limit: a.limit }))
+      const r = await files.list(user.id, pkg)
+      const mb = (n) => `${(n / 1048576).toFixed(1)} MB`
+      return text([`${r.files.length} file${r.files.length === 1 ? '' : 's'}, ${mb(r.used)} of ${mb(r.quota)} used:`, ...r.files.map((f) => `- ${f.id} ${f.name} (${f.type}, ${f.size} bytes)`)].join('\n'))
+    },
+    async add_extension_file(a, user) {
+      const pkg = String(a.name ?? '').trim()
+      if (!files) return fail('This server keeps no extension files.')
+      const name = String(a.file_name ?? '').trim()
+      if (!name) return fail('Give file_name.')
+      const data = a.data != null ? String(a.data) : a.text != null ? Buffer.from(String(a.text), 'utf8').toString('base64') : null
+      if (!data) return fail('Give data (base64) or text.')
+      const ext = name.split('.').pop().toLowerCase()
+      const type = String(a.type || { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', pdf: 'application/pdf', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain', json: 'application/json' }[ext] || 'application/octet-stream')
+      try {
+        const f = await files.upload(user.id, { plugin: pkg, name, type, data })
+        log(`[mcp] ${user.id.slice(0, 8)} file for ${pkg} by Claude`)
+        return text(`Saved ${f.name} (${f.type}, ${f.size} bytes) as file ${f.id}.`)
+      } catch (e) { return fail(e.message) }
     },
     async change_extension_data(a, user, req) {
       const pkg = String(a.name ?? '').trim()

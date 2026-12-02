@@ -5,6 +5,7 @@
 // Data: lab.Project → lab.Question → lab.Experiment → lab.Evidence through lc.data (model.js); evidence files
 // through lc.files; due dates as core Deadlines and next steps as core Todos, so the planner knows them.
 import { TYPES } from './model.js'
+import { AGENTS } from './agents.js'
 import { mountPage, mountTodayCard, STYLES } from './ui.js'
 
 export default {
@@ -17,6 +18,7 @@ export default {
   slots: { 'today.card': { mount: (el, lc) => mountTodayCard(el, lc) } },
   commands: [{ label: 'Research lab: open', icon: 'science', run: (lc) => lc.ui.navigate('/m/lab') }],
   styles: STYLES,
+  agents: AGENTS,
   says: { internet: [] },
   seed: (lc) => seed(lc),
 }

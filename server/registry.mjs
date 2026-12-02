@@ -214,6 +214,8 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
       title: clip(m.title || name.split('/')[1], 80), description: clip(m.description, 400), icon: clip(m.icon || 'extension', 40), sdk: m.sdk ?? 1,
       says: { internet: (m.says?.internet ?? []).slice(0, 20).map((h) => clip(h, 100).toLowerCase()), connections: (m.says?.connections ?? []).slice(0, 10).map((c) => clip(c, 40)), replaces: (m.replaces ?? m.says?.replaces ?? []).slice(0, 10).map((r) => clip(r, 40)) },
       // where it shows up (from the workshop's preview; shown at install, so people know where to look)
+      // a note for AI agents that edit its records over MCP: its types, fields and links (shown by extension_data)
+      ...(m.agents ? { agents: clip(String(m.agents), 6000) } : {}),
       shows: { slots: (Array.isArray(m.shows?.slots) ? m.shows.slots : []).filter((x) => /^[a-z]+\.[a-z]+$/.test(x)).slice(0, 10), pages: Math.max(0, Math.min(10, Number(m.shows?.pages) || 0)) },
     }
     const checks = checkFilesCode(files, manifest.says)
@@ -476,7 +478,7 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
         pkg: r.packageName, hash: r.hash, version: v?.version ?? '?', title: pkgBy[r.packageName]?.title ?? r.packageName, icon: pkgBy[r.packageName]?.icon ?? 'extension',
         description: pkgBy[r.packageName]?.description ?? '', mine: pkgBy[r.packageName]?.ownerId === uid, visibility: pkgBy[r.packageName]?.visibility ?? 'private',
         downloads: pkgBy[r.packageName]?.downloads ?? 0, likes: lk.n[r.packageName] ?? 0, liked: lk.mine.has(r.packageName), upstream: !!pkgBy[r.packageName]?.upstream, forkedFrom: pkgBy[r.packageName]?.forkedFrom ?? null,
-        enabled: r.enabled && !!v && !v.pulled, pulled: !!v?.pulled, pulledReason: v?.pulledReason ?? '', says: v?.manifest?.says ?? {},
+        enabled: r.enabled && !!v && !v.pulled, pulled: !!v?.pulled, pulledReason: v?.pulledReason ?? '', says: v?.manifest?.says ?? {}, agents: v?.manifest?.agents ?? '',
         update: l && l.hash !== r.hash ? { version: l.version, hash: l.hash, changelog: l.changelog } : null,
         preload: pre[r.hash] ?? [],
       }

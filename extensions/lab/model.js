@@ -133,6 +133,22 @@ export function makeModel(lc) {
       } else if (!want && x.deadlineRef) d.update(x.ref, { deadlineRef: '' })
     },
 
+    /**
+     * Bring records changed elsewhere (by an agent over MCP, or another device) in line with what this page keeps
+     * up: an experiment's done flag and its Deadline, an evidence record's kind. Writes only what differs.
+     */
+    reconcile() {
+      for (const x of d.list(T.experiment)) {
+        const done = x.status === 'done'
+        if (x.done !== done) d.update(x.ref, { done })
+        m.syncDeadline(d.get(x.ref))
+      }
+      for (const e of d.list(T.evidence)) {
+        const kind = e.rows ? 'table' : e.fileId ? kindOf(e.mime ?? '', e.name ?? '') : e.kind
+        if (kind && e.kind !== kind) d.update(e.ref, { kind })
+      }
+    },
+
     /** Upload a file as evidence for an experiment. */
     async addEvidence(x, file) {
       const meta = await lc.files.upload(file)

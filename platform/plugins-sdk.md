@@ -123,6 +123,10 @@ Plugins don't run code on the server. To remind someone, create a task or time b
 
 Files are private to the account and go when it is deleted. An extension uploads only while it is installed and switched on, and lists or deletes only its own files. Limits: 10 MB a file, 500 MB an account. Images, PDFs and plain text open in the browser; anything else downloads, and an SVG can't run script. Files are in the server's daily backups, not yet in the JSON export or the pod. In the workshop preview they are kept in memory.
 
+## Notes for agents
+
+`agents` in the manifest is plain text (up to 6000 characters) for AI agents that edit the extension's records over the Life Console MCP: its types, their fields and allowed values, and which links hold the structure. `extension_data` shows it before the records. Write what an agent needs to add or change a record the way your page would, and what it should leave alone.
+
 ## Consent declarations
 
 What a person sees at install comes from the manifest and the registry: name, author, version, `replaces`, `says`, automated check results, reports. Updates show what changed, with new sites and new replacements highlighted.

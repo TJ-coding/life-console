@@ -5,6 +5,7 @@
 // Rules, as for the extension: only that extension's types; id, type, by and createdAt never change; a record is
 // deleted only if that extension made it. Core records (tasks, deadlines…) stay with the planner tools.
 import { randomBytes } from 'node:crypto'
+import { LINKS } from '../src/sdk/vocabulary.js'
 
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 })
 const LOCKED = new Set(['id', 'type', 'by', 'createdAt', 'updatedAt', 'ref'])
@@ -17,6 +18,19 @@ const clone = (v) => JSON.parse(JSON.stringify(v))
 export const nsOfPkg = (pkg) => String(pkg).split('/').pop().toLowerCase().replace(/[^a-z0-9-]/g, '-')
 const mine = (ns) => (r) => typeof r?.type === 'string' && r.type.startsWith(`${ns}.`)
 const show = (r) => { const { by, createdAt, updatedAt, id, type, ...f } = r; return `${type}/${id} ${JSON.stringify(f)}` }
+/** Planner records a link may point at, by their usual ids: core.Todo/T-12, core.Deadline/D-3, core.Plan/SP-01. */
+const CORE_STORES = { 'core.Todo': 'todos', 'core.Deadline': 'deadlines', 'core.Plan': 'plans' }
+/** A record's links, as `p→o` (from it) and `p←s` (to it), with core records named by their usual id where known. */
+function linksLine(state, ref) {
+  const name = (r) => {
+    const m = /^(core\.[A-Za-z]+)\/~(.+)$/.exec(r)
+    const hit = m && (state[CORE_STORES[m[1]]] ?? []).find((x) => x.uid === m[2])
+    return hit ? `${m[1]}/${hit.id}` : r
+  }
+  const out = (state.relations ?? []).filter((l) => l.s === ref).map((l) => `${l.p}→${name(l.o)}`)
+  const inn = (state.relations ?? []).filter((l) => l.o === ref).map((l) => `${l.p}←${name(l.s)}`)
+  return out.length || inn.length ? `  links: ${[...out, ...inn].join(', ')}` : ''
+}
 
 /** The extension's records, one per line: `<type>/<id> {fields}`; `type` narrows to one ('Package' or 'nisa.Package'). */
 export function listData(state, { pkg, type, limit = 200 } = {}) {
@@ -30,7 +44,7 @@ export function listData(state, { pkg, type, limit = 200 } = {}) {
   for (const r of rows) counts[r.type] = (counts[r.type] ?? 0) + 1
   return [
     `${rows.length} record${rows.length === 1 ? '' : 's'} (${Object.entries(counts).map(([t, c]) => `${t} ${c}`).join(', ')})${rows.length > n ? `, first ${n}` : ''}:`,
-    ...rows.slice(0, n).map(show),
+    ...rows.slice(0, n).map((r) => show(r) + linksLine(state, `${r.type}/${r.id}`)),
   ].join('\n')
 }
 
@@ -46,7 +60,9 @@ const fieldsOf = (f) => {
 /**
  * Apply changes to the extension's records, all or none. Mutates `state`; returns one line per change.
  * Each change: { op: 'create', type, fields } · { op: 'update', ref, fields } (merged; a null value removes the field)
- * · { op: 'delete', ref }.
+ * · { op: 'delete', ref } · { op: 'link' | 'unlink', from, link, to } (one end its own record; `to` may be a planner
+ * record by its usual id: core.Todo/T-12, core.Deadline/D-3, core.Plan/SP-01). A create may say `as: 'q1'`; later
+ * changes in the same call refer to it as `$q1`.
  */
 export function changeData(state, { pkg, changes }, now = new Date().toISOString()) {
   const ns = nsOfPkg(pkg)
@@ -54,7 +70,26 @@ export function changeData(state, { pkg, changes }, now = new Date().toISOString
   if (changes.length > MAX_CHANGES) throw bad(`at most ${MAX_CHANGES} changes at once`)
   const work = clone(state.entities ?? [])
   const lines = []
+  const alias = {}
+  const relations = clone(state.relations ?? [])
+  const deref = (ref) => (String(ref ?? '').startsWith('$') ? alias[String(ref).slice(1)] ?? (() => { throw bad(`${ref}: no record made with as: '${String(ref).slice(1)}' earlier in this call`) })() : String(ref ?? ''))
+  /** A link end: one of this extension's records (`type/id`), or a planner record given its stable `~uid` ref. */
+  const end = (ref) => {
+    const r = deref(ref)
+    const core = /^(core\.[A-Za-z]+)\/(~?)(.+)$/.exec(r)
+    if (core) {
+      const store = CORE_STORES[core[1]]
+      if (!store) throw bad(`Links to ${core[1]} records aren't possible from here (only ${Object.keys(CORE_STORES).join(', ')})`)
+      const rec = (state[store] ?? []).find((x) => (core[2] ? x.uid === core[3] : String(x.id) === core[3]))
+      if (!rec) throw bad(`There's no record ${r}.`)
+      if (!rec.uid) rec.uid = randomId(12)
+      return { ref: `${core[1]}/~${rec.uid}`, own: false }
+    }
+    const i = find(r)
+    return { ref: `${work[i].type}/${work[i].id}`, own: true }
+  }
   const find = (ref) => {
+    ref = deref(ref)
     const m = /^([a-z0-9-]+\.[A-Za-z0-9_]+)\/([A-Za-z0-9_-]+)$/.exec(String(ref ?? ''))
     if (!m) throw bad(`ref must look like ${ns}.Thing/<id>, got ${ref}`)
     if (!m[1].startsWith(`${ns}.`)) throw bad(`${ref} isn't one of ${pkg}'s records`)
@@ -69,7 +104,8 @@ export function changeData(state, { pkg, changes }, now = new Date().toISOString
       if (!/^[a-z0-9-]+\.[A-Za-z0-9_]+$/.test(type) || !type.startsWith(`${ns}.`)) throw bad(`${pkg} can only create ${ns}.* records, not ${c.type}`)
       const rec = { ...fieldsOf(c.fields), id: randomId(), type, by: pkg, createdAt: now, updatedAt: now }
       work.push(rec)
-      lines.push(`Created ${show(rec)}`)
+      if (c.as) alias[String(c.as)] = `${type}/${rec.id}`
+      lines.push(`Created ${show(rec)}${c.as ? ` (as $${c.as})` : ''}`)
     } else if (op === 'update') {
       const i = find(c.ref)
       const f = fieldsOf(c.fields)
@@ -83,11 +119,24 @@ export function changeData(state, { pkg, changes }, now = new Date().toISOString
       if (work[i].by !== pkg) throw bad(`${c.ref} was made by ${work[i].by}, not ${pkg}: it can't be deleted from here`)
       work.splice(i, 1)
       lines.push(`Deleted ${c.ref}`)
-    } else throw bad(`op must be create, update or delete, got ${op}`)
+    } else if (op === 'link' || op === 'unlink') {
+      if (!LINKS[c.link]) throw bad(`link must be one of ${Object.keys(LINKS).join(', ')}, got ${c.link}`)
+      const a = end(c.from), b = end(c.to)
+      if (!a.own && !b.own) throw bad(`One end of a link must be one of ${pkg}'s records`)
+      const same = (l) => l.s === a.ref && l.p === c.link && l.o === b.ref
+      if (op === 'link') {
+        if (!relations.some(same)) relations.push({ id: randomId(12), s: a.ref, p: c.link, o: b.ref, by: pkg, at: now })
+        lines.push(`Linked ${deref(c.from)} ${c.link} ${deref(c.to)}`)
+      } else {
+        const before = relations.length
+        for (let i = relations.length - 1; i >= 0; i--) if (same(relations[i]) && relations[i].by === pkg) relations.splice(i, 1)
+        lines.push(relations.length < before ? `Unlinked ${deref(c.from)} ${c.link} ${deref(c.to)}` : `No such link made by ${pkg}: ${deref(c.from)} ${c.link} ${deref(c.to)}`)
+      }
+    } else throw bad(`op must be create, update, delete, link or unlink, got ${op}`)
   }
   // deleted records' links go with them, as lc.data.delete does
   const gone = new Set((state.entities ?? []).filter((r) => mine(ns)(r) && !work.some((w) => w.id === r.id && w.type === r.type)).map((r) => `${r.type}/${r.id}`))
   state.entities = work
-  if (gone.size && Array.isArray(state.relations)) state.relations = state.relations.filter((l) => !gone.has(l.s) && !gone.has(l.o))
+  state.relations = gone.size ? relations.filter((l) => !gone.has(l.s) && !gone.has(l.o)) : relations
   return lines.join('\n')
 }
