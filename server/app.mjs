@@ -38,11 +38,11 @@ const MIME = {
   '.pdf': 'application/pdf', // printable templates in /media/templates/
 }
 const LEGAL = new Set(['/privacy', '/terms'])
-const DOCS = new Set(['/docs/guide', '/docs/self-hosting']) // built from docs/*.md by scripts/docs-pages.mjs
-/** Pages built by scripts/compare-pages.mjs (its PATH_RE): comparisons, templates and the platform pages. */
-const PAGE_PATH = /^\/(?:(?:vs|alternatives|templates|blog|plugins)\/[a-z0-9-]+|goals|manifesto|roadmap|whitepaper|plugins)$/
-const DOCS_DATE = '2026-11-23' // sitemap <lastmod> for the docs pages: bump when they change
-const LANDING_DATE = '2026-11-24' // sitemap <lastmod> for the landing page: bump when it changes
+const DOCS = new Set(['/docs/guide', '/docs/self-hosting', '/docs/data']) // built from docs/*.md by scripts/docs-pages.mjs
+/** Pages built by scripts/compare-pages.mjs (its PATH_RE): comparisons, templates, guides and the platform pages. */
+const PAGE_PATH = /^\/(?:(?:vs|alternatives|templates|guides|blog|plugins)\/[a-z0-9-]+|goals|manifesto|roadmap|whitepaper|plugins)$/
+const DOCS_DATE = '2026-11-28' // sitemap <lastmod> for the docs pages: bump when they change
+const LANDING_DATE = '2026-11-28' // sitemap <lastmod> for the landing page: bump when it changes
 const SECURITY_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY' }
 
 function send(res, status, body, headers = {}) {
@@ -80,7 +80,7 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
   let BUILD = 'dev' // the content-hashed entry script names the deployed front-end build
   try { BUILD = (fs.readFileSync(path.join(dist, 'index.html'), 'utf8').match(/assets\/(index-[\w-]+\.js)/) || [])[1] || 'dev' } catch { /* no dist yet */ }
 
-  // comparison pages (/alternatives, /vs/…, /alternatives/…) and templates (/templates/…): built by scripts/compare-pages.mjs, public site only
+  // comparison pages (/alternatives, /vs/…, /alternatives/…), templates (/templates/…) and guides (/guides/…): built by scripts/compare-pages.mjs, public site only
   // and the platform pages (/manifesto, /roadmap, /whitepaper, /blog, /plugins…); a draft is served but left out of the sitemap
   let COMPARE = new Map()
   const DRAFTS = new Set()
@@ -647,6 +647,7 @@ ${vid('mobile', 'Life Console on a phone', 'The installable app on a phone.', 8)
 ${Object.keys(EDITION_LANDINGS).map((p) => `<url><loc>${site}${p}</loc><lastmod>${LANDING_DATE}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`).join('\n')}
 <url><loc>${site}/docs/self-hosting</loc><lastmod>${DOCS_DATE}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>
 <url><loc>${site}/docs/guide</loc><lastmod>${DOCS_DATE}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>
+<url><loc>${site}/docs/data</loc><lastmod>${DOCS_DATE}</lastmod><changefreq>monthly</changefreq><priority>0.6</priority></url>
 ${[...COMPARE].filter(([p]) => !DRAFTS.has(p)).map(([p, d]) => `<url><loc>${site}${p}</loc><lastmod>${d}</lastmod><changefreq>monthly</changefreq><priority>${p === '/alternatives' ? '0.7' : '0.8'}</priority></url>`).join('\n')}
 <url><loc>${site}/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
 <url><loc>${site}/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>

@@ -26,6 +26,7 @@ fs.writeFileSync(path.join(dist, 'llms.txt'), '# Life Console')
 fs.mkdirSync(path.join(dist, 'docs'))
 fs.writeFileSync(path.join(dist, 'docs', 'guide.html'), '<head><title>GUIDE</title></head>')
 fs.writeFileSync(path.join(dist, 'docs', 'self-hosting.html'), '<title>SELF-HOSTING</title>')
+fs.writeFileSync(path.join(dist, 'docs', 'data.html'), '<title>DATA</title>')
 fs.mkdirSync(path.join(dist, 'vs'))
 fs.writeFileSync(path.join(dist, 'vs', 'sunsama.html'), '<head><title>VS-SUNSAMA</title></head>')
 fs.writeFileSync(path.join(dist, 'alternatives.html'), '<head><title>HUB</title></head>')
@@ -33,7 +34,9 @@ fs.mkdirSync(path.join(dist, 'templates'))
 fs.writeFileSync(path.join(dist, 'templates', 'personal-strategic-plan.html'), '<head><title>TEMPLATE</title></head>')
 fs.writeFileSync(path.join(dist, 'roadmap.html'), '<head><title>ROADMAP</title></head>')
 fs.writeFileSync(path.join(dist, 'manifesto.html'), '<head><title>MANIFESTO</title></head>')
-fs.writeFileSync(path.join(dist, 'compare-pages.json'), JSON.stringify([{ path: '/alternatives', updated: '2026-11-18' }, { path: '/vs/sunsama', updated: '2026-11-17' }, { path: '/templates/personal-strategic-plan', updated: '2026-11-23' }, { path: '/roadmap', updated: '2026-11-24' }, { path: '/manifesto', updated: '2026-11-24', draft: true }, { path: '/../index', updated: 'x' }]))
+fs.mkdirSync(path.join(dist, 'guides'))
+fs.writeFileSync(path.join(dist, 'guides', 'google-calendar-time-blocking.html'), '<head><title>GUIDE</title></head>')
+fs.writeFileSync(path.join(dist, 'compare-pages.json'), JSON.stringify([{ path: '/alternatives', updated: '2026-11-18' }, { path: '/vs/sunsama', updated: '2026-11-17' }, { path: '/templates/personal-strategic-plan', updated: '2026-11-23' }, { path: '/guides/google-calendar-time-blocking', updated: '2026-11-28' }, { path: '/roadmap', updated: '2026-11-24' }, { path: '/manifesto', updated: '2026-11-24', draft: true }, { path: '/../index', updated: 'x' }]))
 fs.mkdirSync(path.join(dist, 'media'))
 const VIDEO = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 256))
 fs.writeFileSync(path.join(dist, 'media', 'clip.mp4'), VIDEO)
@@ -211,7 +214,7 @@ test('/api/health tells the app about analytics only when it is configured', asy
 
 test('/docs/guide and /docs/self-hosting: served on every server, listed in the sitemap, never cached as the app shell', async () => {
   for (const base of [on, off]) {
-    for (const [p, title] of [['/docs/guide', 'GUIDE'], ['/docs/self-hosting', 'SELF-HOSTING']]) {
+    for (const [p, title] of [['/docs/guide', 'GUIDE'], ['/docs/self-hosting', 'SELF-HOSTING'], ['/docs/data', 'DATA']]) {
       const r = await get(base, p)
       assert.equal(r.status, 200, p)
       assert.match(r.body.toString(), new RegExp(`<title>${title}</title>`))
@@ -223,7 +226,7 @@ test('/docs/guide and /docs/self-hosting: served on every server, listed in the 
   assert.match((await get(on, '/docs/nope')).body.toString(), /APP/)
   assert.equal((await get(on, '/app')).headers.get('x-lc-page'), null, 'the app shell stays cacheable')
   const map = (await get(on, '/sitemap.xml')).body.toString()
-  for (const p of ['/docs/guide', '/docs/self-hosting']) assert.ok(map.includes(`<loc>https://lc.test${p}</loc>`), p)
+  for (const p of ['/docs/guide', '/docs/self-hosting', '/docs/data']) assert.ok(map.includes(`<loc>https://lc.test${p}</loc>`), p)
 })
 
 test('scripts/docs-pages.mjs: markdown links become site links or GitHub links', async () => {
@@ -235,6 +238,15 @@ test('scripts/docs-pages.mjs: markdown links become site links or GitHub links',
   assert.ok(html.includes('href="/"'))
   assert.ok(html.includes('href="https://github.com/TJ-coding/life-console/blob/main/docker-compose.yml"'))
   assert.ok(html.includes('href="https://umami.is"'))
+})
+
+test('scripts/docs-pages.mjs: docs/media images are served from /media/docs/, heading ids drop entities', async () => {
+  const { renderDoc } = await import('../scripts/docs-pages.mjs')
+  const html = renderDoc('data', "# Data\n\n![A diagram](media/data-where.svg)\n\n## Old versions can't overwrite\n")
+  assert.ok(html.includes('src="/media/docs/data-where.svg"'))
+  assert.ok(html.includes('<a href="/media/docs/data-where.svg"><img'), 'tap to open full size')
+  assert.match(html, /<img loading="lazy" /)
+  assert.match(html, /<h2 id="old-versions-cant-overwrite">/)
 })
 
 test('docs pages carry the Umami tag (tag "docs") where analytics is on, and never the recorder', async () => {
@@ -278,7 +290,7 @@ test('printable templates: PDFs are served as application/pdf, cached like other
 })
 
 test('comparison pages: served and listed in the sitemap on the public site only, tagged "compare"', async () => {
-  for (const [p, title] of [['/vs/sunsama', 'VS-SUNSAMA'], ['/alternatives', 'HUB'], ['/templates/personal-strategic-plan', 'TEMPLATE']]) {
+  for (const [p, title] of [['/vs/sunsama', 'VS-SUNSAMA'], ['/alternatives', 'HUB'], ['/templates/personal-strategic-plan', 'TEMPLATE'], ['/guides/google-calendar-time-blocking', 'GUIDE']]) {
     const r = await get(on, p)
     assert.equal(r.status, 200, p)
     assert.match(r.body.toString(), new RegExp(`<title>${title}</title>`))
@@ -326,6 +338,17 @@ test('scripts/compare-pages.mjs: front matter is checked, pages link to each oth
   assert.ok(!tHtml.includes('href="/alternatives">Comparisons</a> /'), 'a template has no Comparisons crumb')
   assert.ok(tHtml.includes('data-umami-event-place="/templates/personal-strategic-plan"'))
   assert.ok(!renderHub([a, b]).includes('/templates/'))
+  // every comparison page and the hub link the templates, so Google finds them without the sitemap
+  assert.ok(renderPage(a, [b], [t]).includes('<a href="/templates/personal-strategic-plan">'))
+  assert.ok(renderHub([a, b], [t]).includes('id="free-templates"'))
+  const linked = { ...a, body: a.body + '\nSee the [template](/templates/personal-strategic-plan).\n' }
+  assert.ok(!renderPage(linked, [b], [t]).includes('id="free-templates"'), 'a template the text already links is not listed again')
+  // guides (/guides/…): allowed, no Comparisons crumb, listed under Guides on the hub, end with the templates
+  const g = parsePage(src('/guides/google-calendar-time-blocking'))
+  const gHtml = renderPage(g, [], [t])
+  assert.ok(!gHtml.includes('href="/alternatives">Comparisons</a> /') && gHtml.includes('id="free-templates"'))
+  const gHub = renderHub([a, b], [t], [g])
+  assert.ok(gHub.includes('id="guides"') && gHub.includes('href="/guides/google-calendar-time-blocking"'))
   assert.throws(() => parsePage('---\npath: /vs/x\n---\n'), /needs "title"/)
   assert.throws(() => parsePage('# no front matter'), /no front matter/)
 })

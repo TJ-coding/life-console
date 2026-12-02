@@ -5,7 +5,7 @@
 //
 // Each source file starts with a front-matter block:
 //   ---
-//   path: /vs/sunsama                  (or /alternatives/sunsama, or /templates/<name>)
+//   path: /vs/sunsama                  (or /alternatives/sunsama, /templates/<name> or /guides/<name>)
 //   title: …                           (<title>, ~60 characters, the search phrase first)
 //   description: …                     (meta description, ~155 characters)
 //   card: …                            (one line for the hub)
@@ -24,7 +24,7 @@ import { marked } from 'marked'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SITE = 'https://life-console.dev'
 const REPO = 'https://github.com/TJ-coding/life-console'
-export const PATH_RE = /^\/(?:(?:vs|alternatives|templates|blog|plugins)\/[a-z0-9-]+|goals|manifesto|roadmap|whitepaper|plugins)$/
+export const PATH_RE = /^\/(?:(?:vs|alternatives|templates|guides|blog|plugins)\/[a-z0-9-]+|goals|manifesto|roadmap|whitepaper|plugins)$/
 /** The platform pages: where Life Console is going (manifesto, roadmap, white paper, blog, plugin docs). */
 export const isPlatform = (p) => /^\/(goals|manifesto|roadmap|whitepaper|blog|plugins)(\/|$)/.test(p)
 /** A platform page's section, if it sits under one: /blog/… → Blog, /plugins/… → Plugins. */
@@ -32,6 +32,10 @@ const SECTIONS = { '/blog': 'Blog', '/plugins': 'Plugins' }
 const sectionOf = (p) => Object.keys(SECTIONS).find((s) => p.startsWith(`${s}/`))
 /** Templates aren't comparisons: no Comparisons crumb, not on the hub, and they don't list the comparison pages. */
 export const isTemplate = (p) => p.startsWith('/templates/')
+/** Guides (/guides/…) are how-tos: no Comparisons crumb and not in the hub's comparison lists (they get their own). */
+export const isGuide = (p) => p.startsWith('/guides/')
+/** Not a comparison: a template or a guide. */
+export const isStandalone = (p) => isTemplate(p) || isGuide(p)
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const slugify = (s) => s.toLowerCase().replace(/<[^>]+>/g, '').replace(/&[a-z]+;/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -46,7 +50,7 @@ export function parsePage(src, name = 'page') {
     if (kv) meta[kv[1]] = kv[2].trim()
   }
   for (const k of ['path', 'title', 'description', 'card', 'updated']) if (!meta[k]) throw new Error(`${name}: front matter needs "${k}"`)
-  if (!PATH_RE.test(meta.path)) throw new Error(`${name}: path must look like /vs/<app>, /alternatives/<app>, /templates/<name> or a platform page`)
+  if (!PATH_RE.test(meta.path)) throw new Error(`${name}: path must look like /vs/<app>, /alternatives/<app>, /templates/<name>, /guides/<name> or a platform page`)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(meta.updated)) throw new Error(`${name}: updated must be YYYY-MM-DD`)
   if (meta.path.startsWith('/blog/') && !/^\d{4}-\d{2}-\d{2}$/.test(meta.date ?? '')) throw new Error(`${name}: a blog post needs date: YYYY-MM-DD`)
   return { ...meta, draft: meta.draft === 'true', body: m[2] }
@@ -64,7 +68,7 @@ const APP = {
 function pageLd({ title, description, canonical, updated }) {
   const section = sectionOf(canonical)
   const middle = isPlatform(canonical) ? (section ? [[SECTIONS[section], section]] : [])
-    : canonical === '/alternatives' || isTemplate(canonical) ? [] : [['Comparisons', '/alternatives']]
+    : canonical === '/alternatives' || isStandalone(canonical) ? [] : [['Comparisons', '/alternatives']]
   const crumbs = [['Life Console', '/'], ...middle, [title, canonical]]
   return JSON.stringify({
     '@context': 'https://schema.org',
@@ -110,7 +114,7 @@ const footer = `<footer>
 function shell({ title, description, canonical, body, place, updated, draft = false, status = '' }) {
   const section = sectionOf(canonical)
   const crumbs = isPlatform(place) ? (section ? `<p class="crumbs"><a href="${section}">${SECTIONS[section]}</a> /</p>\n` : '')
-    : place === '/alternatives' || isTemplate(place) ? '' : '<p class="crumbs"><a href="/alternatives">Comparisons</a> /</p>\n'
+    : place === '/alternatives' || isStandalone(place) ? '' : '<p class="crumbs"><a href="/alternatives">Comparisons</a> /</p>\n'
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -172,8 +176,9 @@ export function pickCards(html) {
 
 const cards = (list) => `<nav class="cards">${list.map((o) => `<a href="${o.path}">${esc(o.card)}</a>`).join('')}</nav>`
 
-/** One comparison page. `others`: the rest of the pages, linked at the bottom so each page leads to the next. */
-export function renderPage(page, others = []) {
+/** One page. `others`: the rest of the pages, linked at the bottom so each page leads to the next, and `templates` the
+ * free templates (without this one), so every template is a link away from every comparison page. */
+export function renderPage(page, others = [], templates = []) {
   const platform = isPlatform(page.path)
   const renderer = new marked.Renderer()
   renderer.heading = function ({ tokens, depth }) {
@@ -184,13 +189,18 @@ export function renderPage(page, others = []) {
   const more = !others.length ? ''
     : platform ? `<h2 id="more">Where Life Console is going</h2>\n${cards(others)}`
     : `<h2 id="more-comparisons">More comparisons</h2>\n${cards(others)}`
+  // a template the page already links to in its own words isn't listed again; platform pages list none
+  templates = platform ? [] : templates.filter((t) => !page.body.includes(`(${t.path})`))
+  const free = templates.length
+    ? `\n<div class="no-print"><h2 id="free-templates">${isTemplate(page.path) ? 'More free templates' : 'Free planning templates'}</h2>\n${cards(templates)}</div>`
+    : ''
   const dated = page.date ? `<p class="meta">${esc(page.date)}${page.author ? ` · ${esc(page.author)}` : ''}</p>\n` : ''
-  const body = dated + pickCards(labelCells(marked.parse(page.body, { renderer, gfm: true }))) + more
+  const body = dated + pickCards(labelCells(marked.parse(page.body, { renderer, gfm: true }))) + more + free
   return shell({ title: page.title, description: page.description, canonical: page.path, body, place: page.path, updated: page.updated, draft: page.draft, status: page.status })
 }
 
-/** The /alternatives hub: every page, grouped into head-to-heads and roundups. */
-export function renderHub(pages) {
+/** The /alternatives hub: every page, grouped into head-to-heads and roundups, then the free templates. */
+export function renderHub(pages, templates = [], guides = []) {
   const updated = pages.map((p) => p.updated).sort().at(-1)
   const list = (kind) => { const l = pages.filter((p) => p.path.startsWith(`/${kind}/`)); return l.length ? cards(l) : '' }
   const vs = list('vs'), alt = list('alternatives')
@@ -198,6 +208,8 @@ export function renderHub(pages) {
 <p class="summary">Life Console is a free, open-source planner: time-block your week, count down every deadline and link tasks to long-term goals. These pages compare it with the apps people usually look at instead, including where those apps are the better pick.</p>
 ${alt ? `<h2 id="alternatives">Alternatives to…</h2>\n${alt}` : ''}
 ${vs ? `<h2 id="head-to-head">Head to head</h2>\n${vs}` : ''}
+${templates.length ? `<h2 id="free-templates">Free planning templates</h2>\n${cards(templates)}` : ''}
+${guides.length ? `<h2 id="guides">Guides</h2>\n${cards(guides)}` : ''}
 <h2 id="what-life-console-doesnt-do">What Life Console doesn't do</h2>
 <p>No calendar sync, no integrations with other task apps, no AI scheduling and no native phone apps (it installs from the browser instead, and has a Mac menu-bar app). If you need those, the pages above say which app does them.</p>`
   return shell({
@@ -238,13 +250,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     seen.add(p.path)
     const file = path.join(dist, `${p.path}.html`)
     fs.mkdirSync(path.dirname(file), { recursive: true })
+    const templates = pages.filter((o) => o !== p && isTemplate(o.path))
     const others = isTemplate(p.path) ? []
       : isPlatform(p.path) ? pages.filter((o) => o !== p && isPlatform(o.path) && !o.path.startsWith('/blog/'))
-      : pages.filter((o) => o !== p && !isTemplate(o.path) && !isPlatform(o.path))
-    fs.writeFileSync(file, renderPage(p, others))
+      : pages.filter((o) => o !== p && !isStandalone(o.path) && !isPlatform(o.path))
+    fs.writeFileSync(file, renderPage(p, others, templates))
   }
-  const comparisons = pages.filter((p) => !isTemplate(p.path) && !isPlatform(p.path))
-  fs.writeFileSync(path.join(dist, 'alternatives.html'), renderHub(comparisons))
+  const comparisons = pages.filter((p) => !isStandalone(p.path) && !isPlatform(p.path))
+  fs.writeFileSync(path.join(dist, 'alternatives.html'), renderHub(comparisons, pages.filter((p) => isTemplate(p.path)), pages.filter((p) => isGuide(p.path))))
   const updated = comparisons.map((p) => p.updated).sort().at(-1)
   const posts = pages.filter((p) => p.path.startsWith('/blog/'))
   if (posts.length) fs.writeFileSync(path.join(dist, 'blog.html'), renderBlog(posts))
