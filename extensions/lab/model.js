@@ -65,19 +65,16 @@ export function makeModel(lc) {
 
     /* ── writes ── */
     addProject(title) {
-      return d.create(T.project, { title: String(title).trim() || 'Untitled project', stage: 'active', aim: '', venue: '', due: '', order: nextOrder(d.list(T.project)) })
+      return d.create(T.project, { title: String(title).trim() || 'Untitled project', stage: 'active', order: nextOrder(d.list(T.project)) })
     },
     addQuestion(projectRef, title) {
-      const q = d.create(T.question, { title: String(title).trim() || 'Untitled question', why: '', status: 'open', answer: '', order: nextOrder(m.questions(projectRef)) })
+      const q = d.create(T.question, { title: String(title).trim() || 'Untitled question', status: 'open', order: nextOrder(m.questions(projectRef)) })
       d.relate(q.ref, 'partOf', projectRef)
       return q
     },
     addExperiment(questionRef, title) {
-      const x = d.create(T.experiment, {
-        title: String(title).trim() || 'Untitled experiment', status: 'planned', done: false, start: '', due: '',
-        hypothesis: '', iv: '', dv: '', controls: '', method: '', success: '', outcome: '', results: '', log: [],
-        order: nextOrder(m.experiments(questionRef)),
-      })
+      // just a name: everything else is added when the person gets to it
+      const x = d.create(T.experiment, { title: String(title).trim() || 'Untitled experiment', status: 'planned', done: false, order: nextOrder(m.experiments(questionRef)) })
       d.relate(x.ref, 'partOf', questionRef)
       return x
     },
