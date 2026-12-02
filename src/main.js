@@ -2,7 +2,7 @@ import { createApp, watch } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
 import { registry, attachRouter } from './sdk'
-import { loadPlugins, plugins } from './sdk/loader.js'
+import { loadPlugins, preloadPlugins, plugins } from './sdk/loader.js'
 import { startLive } from './live.js'
 import { whereShown } from './sdk/whereShown.js'
 import { nsOfPkg } from './sdk/manifest.js'
@@ -63,6 +63,8 @@ setSignedInHandler(async () => {
   loadIssues()
   if (swReady) refreshPush().catch(() => {})
 })
+// extensions' files start downloading as soon as we know who is signed in, while the planner syncs (src/sdk/loader.js)
+watch(() => auth.status, (s) => { if (s === 'signed-in') preloadPlugins() }, { immediate: true })
 // sync with the server (no-op without one), then the service worker for offline + push
 if (swReady) navigator.serviceWorker.register('/sw.js').catch((e) => console.warn('service worker', e))
 startSync().then(() => {

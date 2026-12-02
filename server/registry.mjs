@@ -9,7 +9,7 @@ import crypto from 'node:crypto'
 import { and, eq, desc, inArray, isNull, or, sql } from 'drizzle-orm'
 import { pluginPackages, pluginVersions, pluginInstalls, pluginReports, pluginLikes, pluginProposals, users, shares, workshopDrafts } from './db/schema.js'
 import { httpError } from './auth.mjs'
-import { ENTRY, filesOf, canonical, checkFiles } from '../src/sdk/files.js'
+import { ENTRY, LIBS, filesOf, canonical, checkFiles } from '../src/sdk/files.js'
 
 export const MAX_CODE = 512 * 1024
 const NAME = /^[a-z0-9][a-z0-9-]{1,29}\/[a-z0-9][a-z0-9-]{1,39}$/
@@ -424,6 +424,27 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
   async function setEnabled(uid, name, enabled) { await db.update(pluginInstalls).set({ enabled: !!enabled }).where(and(eq(pluginInstalls.userId, uid), eq(pluginInstalls.packageName, name))) }
   async function disableAll(uid) { await db.update(pluginInstalls).set({ enabled: false }).where(eq(pluginInstalls.userId, uid)) }
 
+  /**
+   * Every address a version's code loads from (its own files and the curated libraries it imports), so the console
+   * can ask for all of them at once (<link rel=modulepreload>) instead of finding them one import level at a time:
+   * each level is a round trip, and an extension in many files took seconds to load. Versions never change, so
+   * this is worked out once per hash.
+   */
+  const preloads = new Map()
+  async function preloadOf(hash) {
+    if (preloads.has(hash)) return preloads.get(hash)
+    const [v] = await db.select({ code: pluginVersions.code, files: pluginVersions.files }).from(pluginVersions).where(eq(pluginVersions.hash, hash))
+    if (!v) return []
+    const files = v.files ?? { [ENTRY]: v.code ?? '' }
+    const libs = Object.keys(LIBS).filter((spec) => Object.values(files).some((src) => src.includes(`'${spec}'`) || src.includes(`"${spec}"`)))
+    // the entry first: it's what the console imports, the rest are what it imports
+    const names = [ENTRY, ...Object.keys(files).filter((n) => n !== ENTRY).sort()].filter((n) => n in files)
+    const list = [...names.map((n) => `/api/registry/code/${hash}/${n}`), ...libs.map((spec) => LIBS[spec])]
+    if (preloads.size > 500) preloads.clear()
+    preloads.set(hash, list)
+    return list
+  }
+
   /** What this account has installed, with update notes. A pulled version doesn't load. */
   async function installed(uid) {
     const rows = await db.select().from(pluginInstalls).where(eq(pluginInstalls.userId, uid))
@@ -447,6 +468,7 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
     const pkgs = await db.select().from(pluginPackages).where(inArray(pluginPackages.name, rows.map((r) => r.packageName)))
     const pkgBy = Object.fromEntries(pkgs.map((p) => [p.name, p]))
     const lk = await likesFor(rows.map((r) => r.packageName), { id: uid })
+    const pre = Object.fromEntries(await Promise.all(rows.map(async (r) => [r.hash, byHash[r.hash] && !byHash[r.hash].pulled && r.enabled ? await preloadOf(r.hash) : []])))
     return rows.map((r) => {
       const v = byHash[r.hash]
       const l = latest[r.packageName]
@@ -456,6 +478,7 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
         downloads: pkgBy[r.packageName]?.downloads ?? 0, likes: lk.n[r.packageName] ?? 0, liked: lk.mine.has(r.packageName), upstream: !!pkgBy[r.packageName]?.upstream, forkedFrom: pkgBy[r.packageName]?.forkedFrom ?? null,
         enabled: r.enabled && !!v && !v.pulled, pulled: !!v?.pulled, pulledReason: v?.pulledReason ?? '', says: v?.manifest?.says ?? {},
         update: l && l.hash !== r.hash ? { version: l.version, hash: l.hash, changelog: l.changelog } : null,
+        preload: pre[r.hash] ?? [],
       }
     })
   }

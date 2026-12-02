@@ -179,6 +179,7 @@ test('consent: enable Public plugins, install from the registry, load, update, t
   assert.equal(inst.length, 1)
   assert.equal(inst[0].hash, published.hash)
   assert.equal(inst[0].enabled, true)
+  assert.deepEqual(inst[0].preload, [`/api/registry/code/${published.hash}/index.js`], 'its files, so the console can fetch them all at once')
   assert.match((await bob('GET', `/api/registry/code/${published.hash}.js`)).text, /Habits 1.1/, 'the console can load it')
   // a newer version shows up as an update; installing it is another consent
   const v2 = await alice('POST', '/api/registry/publish', { name: 'alice/habits', version: '1.2.0', code: CODE.replace('Habits', 'Habits 1.2'), visibility: 'public', changelog: 'Reminders' })
@@ -851,6 +852,10 @@ test('an extension in several files: published, hashed and served together; libr
   assert.match((await ola('GET', `/api/registry/code/${pub.body.hash}/lib/label.js`)).text, /Half/)
   assert.equal((await ola('GET', `/api/registry/code/${pub.body.hash}/nope.js`)).status, 404)
   assert.deepEqual((await ola('GET', `/api/registry/files/${pub.body.hash}`)).body.files, files)
+  // installed: the console is told every address it will load, so it can fetch them all at once
+  assert.equal((await confirm(ola, `do=install&pkg=${pub.body.name}&hash=${pub.body.hash}`)).status, 303)
+  const mine = (await ola('GET', '/api/plugins/installed')).body.plugins.find((p) => p.hash === pub.body.hash)
+  assert.deepEqual(mine.preload, [`/api/registry/code/${pub.body.hash}/index.js`, `/api/registry/code/${pub.body.hash}/lib/label.js`, '/vendor/d3.js'])
   assert.deepEqual((await raw('GET', `/api/registry/public/versions/${pub.body.hash}`)).text && JSON.parse((await raw('GET', `/api/registry/public/versions/${pub.body.hash}`)).text).files.sort(), ['index.js', 'lib/label.js'])
   // a one-file version keeps its old hash and address
   const one = await ola('POST', '/api/registry/publish', { name: 'one', code: "export default { sdk: 1, title: 'One' }\n", manifest: {} })
