@@ -1,0 +1,181 @@
+// The research lab's records, all through the data door (lc.data) and lc.files. No DOM: Node tests drive it.
+//
+//   lab.Project     a research project                  ─ serves ─▶ core.Plan (optional, a Strategy plan)
+//   lab.Question    a research question (kind of Goal)  ─ partOf ─▶ lab.Project
+//   lab.Experiment  plans and tracks one test           ─ partOf ─▶ lab.Question
+//   lab.Evidence    a figure / table / data file        ─ partOf ─▶ lab.Experiment
+//                                                       ─ supports ▶ lab.Question (it answers it)
+//   core.Todo       a next step                         ─ serves ─▶ lab.Experiment
+//   core.Deadline   an experiment's due date            ─ about ──▶ lab.Experiment
+//
+// Anything with a time is a planner record (the Life Console way): an experiment's due date is a core Deadline,
+// so Today, Deadlines and reminders know it with no extension code; its next steps are todos.
+import { kindOf, slug } from './latex.js'
+
+export const T = { project: 'lab.Project', question: 'lab.Question', experiment: 'lab.Experiment', evidence: 'lab.Evidence' }
+export const TYPES = [
+  { type: T.project, label: 'Research project', traits: ['titled', 'dated'], sameAs: 'schema:ResearchProject' },
+  { type: T.question, label: 'Research question', kindOf: 'core.Goal', traits: ['titled', 'partOf'] },
+  { type: T.experiment, label: 'Experiment', kindOf: 'common.Experiment', traits: ['titled', 'dated', 'status', 'partOf'] },
+  { type: T.evidence, label: 'Evidence', kindOf: 'core.Note', traits: ['titled', 'about'], sameAs: 'schema:Dataset' },
+]
+export const STAGES = { idea: 'Idea', active: 'Active', paused: 'Paused', done: 'Done' }
+export const Q_STATUS = { open: 'Open', testing: 'Being tested', answered: 'Answered', dropped: 'Dropped' }
+export const X_STATUS = { idea: 'Idea', planned: 'Planned', running: 'Running', analysing: 'Analysing', done: 'Done', abandoned: 'Abandoned' }
+export const OUTCOMES = { '': 'No result yet', supports: 'Supports the hypothesis', refutes: 'Refutes it', inconclusive: 'Inconclusive' }
+const CLOSED = new Set(['done', 'abandoned'])
+export const isOpen = (x) => !CLOSED.has(x.status)
+
+const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.createdAt).localeCompare(String(b.createdAt))
+/** Days from `today` (YYYY-MM-DD) to `date`; null without a date. */
+export const daysTo = (date, today) => (date ? Math.round((Date.parse(`${String(date).slice(0, 10)}T00:00Z`) - Date.parse(`${today}T00:00Z`)) / 86400000) : null)
+export const todayISO = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+export function makeModel(lc) {
+  const d = lc.data
+  /** The one record a record is partOf (its parent's ref), from the links. */
+  const parentRef = (r) => d.links(r.ref).find((l) => l.p === 'partOf' && (l.s === r.ref))?.o ?? null
+  const childrenOf = (type, ref) => d.list(type, { linkedTo: ref }).filter((c) => parentRef(c) === ref).sort(byOrder)
+  const nextOrder = (rows) => Math.max(0, ...rows.map((r) => r.order ?? 0)) + 1
+
+  const m = {
+    projects: () => d.list(T.project).sort((a, b) => Object.keys(STAGES).indexOf(a.stage) - Object.keys(STAGES).indexOf(b.stage) || byOrder(a, b)),
+    get: (ref) => (ref ? d.get(ref) : null),
+    questions: (projectRef) => childrenOf(T.question, projectRef),
+    experiments: (questionRef) => childrenOf(T.experiment, questionRef),
+    evidence: (experimentRef) => childrenOf(T.evidence, experimentRef),
+    /** Evidence linked as answering a question (from any experiment). */
+    supporting: (questionRef) => d.list(T.evidence).filter((e) => d.links(e.ref).some((l) => l.s === e.ref && l.p === 'supports' && l.o === questionRef)),
+    supports: (ev, questionRef) => d.links(ev.ref).some((l) => l.s === ev.ref && l.p === 'supports' && l.o === questionRef),
+    parentRef,
+    /** Every experiment in a project, with its question. */
+    projectExperiments(projectRef) {
+      return m.questions(projectRef).flatMap((q) => m.experiments(q.ref).map((x) => ({ x, q })))
+    },
+    /** Open experiments everywhere, soonest due first (undated last), with their question and project. */
+    openExperiments() {
+      const out = []
+      for (const p of m.projects()) for (const q of m.questions(p.ref)) for (const x of m.experiments(q.ref)) if (isOpen(x)) out.push({ x, q, p })
+      return out.sort((a, b) => (a.x.due || '9999').localeCompare(b.x.due || '9999') || byOrder(a.x, b.x))
+    },
+    /** The Strategy plan a project serves (its ref), if any. */
+    planOf: (p) => d.links(p.ref).find((l) => l.s === p.ref && l.p === 'serves')?.o ?? null,
+    plans: () => d.list('core.Plan').filter((p) => p.status !== 'archived'),
+    todos: (x) => d.list('core.Todo', { linkedTo: x.ref }),
+
+    /* ── writes ── */
+    addProject(title) {
+      return d.create(T.project, { title: String(title).trim() || 'Untitled project', stage: 'active', aim: '', venue: '', due: '', order: nextOrder(d.list(T.project)) })
+    },
+    addQuestion(projectRef, title) {
+      const q = d.create(T.question, { title: String(title).trim() || 'Untitled question', why: '', status: 'open', answer: '', order: nextOrder(m.questions(projectRef)) })
+      d.relate(q.ref, 'partOf', projectRef)
+      return q
+    },
+    addExperiment(questionRef, title) {
+      const x = d.create(T.experiment, {
+        title: String(title).trim() || 'Untitled experiment', status: 'planned', done: false, start: '', due: '',
+        hypothesis: '', iv: '', dv: '', controls: '', method: '', success: '', outcome: '', results: '', log: [],
+        order: nextOrder(m.experiments(questionRef)),
+      })
+      d.relate(x.ref, 'partOf', questionRef)
+      return x
+    },
+    update(r, patch) {
+      const next = d.update(r.ref, patch)
+      if (r.type === T.experiment || next.type === T.experiment) {
+        if ('status' in patch) d.update(r.ref, { done: patch.status === 'done' })
+        m.syncDeadline(d.get(r.ref))
+      }
+      return d.get(r.ref)
+    },
+    /** Move an experiment to another question, or a question to another project. */
+    reparent(r, toRef) {
+      const from = parentRef(r)
+      if (from === toRef) return
+      if (from) d.unrelate(r.ref, 'partOf', from)
+      d.relate(r.ref, 'partOf', toRef)
+    },
+    setPlan(p, planRef) {
+      const old = m.planOf(p)
+      if (old) d.unrelate(p.ref, 'serves', old)
+      if (planRef) d.relate(p.ref, 'serves', planRef)
+    },
+    addLog(x, text) {
+      const t = String(text ?? '').trim()
+      if (!t) return x
+      const entry = { id: Math.random().toString(36).slice(2, 10), at: new Date().toISOString(), text: t.slice(0, 2000) }
+      return m.update(x, { log: [entry, ...(x.log ?? [])].slice(0, 300) })
+    },
+    removeLog(x, id) { return m.update(x, { log: (x.log ?? []).filter((e) => e.id !== id) }) },
+    /** A next step on the planner: a todo that serves the experiment. */
+    addTodo(x, title) {
+      const t = d.create('core.Todo', { title: String(title).trim() || `Next step: ${x.title}`, links: [] })
+      d.relate(`core.Todo/~${t.uid}`, 'serves', x.ref)
+      return t
+    },
+
+    /**
+     * An open experiment with a due date has exactly one core Deadline ("Experiment: <title>", 23:59 that day);
+     * done or abandoned, or without a date, it has none. Deadlines this extension made are replaced, never edited
+     * (an extension may only change its own fields on core records).
+     */
+    syncDeadline(x) {
+      if (!x) return
+      const want = x.due && isOpen(x) ? { title: `Experiment: ${x.title}`.slice(0, 120), due: `${x.due}T23:59` } : null
+      let have = x.deadlineRef ? d.get(x.deadlineRef) : null
+      if (have && (!want || have.title !== want.title || have.due !== want.due || have.done)) {
+        try { d.delete(x.deadlineRef) } catch { /* someone else's: leave it */ }
+        have = null
+      }
+      if (want && !have) {
+        const dl = d.create('core.Deadline', { ...want, priority: 2, source: '' })
+        const ref = `core.Deadline/~${dl.uid}`
+        d.relate(ref, 'about', x.ref)
+        d.update(x.ref, { deadlineRef: ref })
+      } else if (!want && x.deadlineRef) d.update(x.ref, { deadlineRef: '' })
+    },
+
+    /** Upload a file as evidence for an experiment. */
+    async addEvidence(x, file) {
+      const meta = await lc.files.upload(file)
+      const base = String(meta.name).replace(/\.[^.]+$/, '')
+      const ev = d.create(T.evidence, { title: base, fileId: meta.id, name: meta.name, mime: meta.type, size: meta.size, kind: kindOf(meta.type, meta.name), label: slug(base) })
+      d.relate(ev.ref, 'partOf', x.ref)
+      return ev
+    },
+    toggleSupports(ev, questionRef) {
+      if (m.supports(ev, questionRef)) d.unrelate(ev.ref, 'supports', questionRef)
+      else d.relate(ev.ref, 'supports', questionRef)
+    },
+    async removeEvidence(ev) {
+      if (ev.fileId) await lc.files.remove(ev.fileId).catch(() => {})
+      d.delete(ev.ref)
+    },
+
+    /** Delete with everything under it: experiments' evidence files and deadlines go too; todos stay on the planner. */
+    async remove(r) {
+      if (r.type === T.project) for (const q of m.questions(r.ref)) await m.remove(q)
+      if (r.type === T.question) for (const x of m.experiments(r.ref)) await m.remove(x)
+      if (r.type === T.experiment) {
+        for (const ev of m.evidence(r.ref)) await m.removeEvidence(ev)
+        if (r.deadlineRef) { try { d.delete(r.deadlineRef) } catch { /* not ours */ } }
+      }
+      d.delete(r.ref)
+    },
+  }
+  return m
+}
+
+/** A question's state for its glance: answered with evidence, answered without (needs some), or its status. */
+export function questionGlance(m, q) {
+  const xs = m.experiments(q.ref)
+  const ev = m.supporting(q.ref)
+  return {
+    experiments: xs.length,
+    running: xs.filter((x) => x.status === 'running' || x.status === 'analysing').length,
+    done: xs.filter((x) => x.status === 'done').length,
+    evidence: ev.length,
+    needsEvidence: q.status === 'answered' && ev.length === 0,
+  }
+}

@@ -109,6 +109,20 @@ Plugins don't run code on the server. To remind someone, create a task or time b
 
 `lc.net.get('https://query1.finance.yahoo.com/v8/finance/chart/VT?interval=1mo&range=5y')` → `{ status, type, json }` (or `text`): public data from a site the plugin names in `says.internet`, which the person sees at install. Most data sites don't let other web pages read them, so the server fetches for the plugin: GET over https, only the hosts the installed, switched-on version declares (exact names), never a private address, nothing of the person sent (no cookies or keys), answers up to 2 MB, the same address within 15 minutes answered from a cache. The workshop preview has no internet: `lc.net.get` throws there, so save what you fetch as records and draw from those. Sites that need your account go through connections instead.
 
+## Files
+
+`lc.files` keeps files that are too big for the planner, such as figures, result tables and PDFs, on the person's own server. A record holds the file's id.
+
+| Call | What it does |
+|---|---|
+| `lc.files.upload(file, { name, type })` | Saves a `File`, `Blob` or text → `{ id, name, type, size, sha256, createdAt }` |
+| `lc.files.list()` | This extension's files, newest first, and the space used → `{ files, used, quota, fileMax }` |
+| `lc.files.url(id, { download })` | An address for `<img src>`, a link or a download |
+| `lc.files.blob(id)` | The contents, e.g. to read a CSV back |
+| `lc.files.remove(id)` | Deletes one of this extension's files |
+
+Files are private to the account and go when it is deleted. An extension uploads only while it is installed and switched on, and lists or deletes only its own files. Limits: 10 MB a file, 500 MB an account. Images, PDFs and plain text open in the browser; anything else downloads, and an SVG can't run script. Files are in the server's daily backups, not yet in the JSON export or the pod. In the workshop preview they are kept in memory.
+
 ## Consent declarations
 
 What a person sees at install comes from the manifest and the registry: name, author, version, `replaces`, `says`, automated check results, reports. Updates show what changed, with new sites and new replacements highlighted.

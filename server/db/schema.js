@@ -5,11 +5,12 @@
 //   - additive changes only in one release (new table, new nullable/defaulted column, new index);
 //   - renames/drops are two releases: stop using it, deploy, then drop it in a later migration;
 //   - never edit a migration that has shipped; generate a new one.
-import { pgTable, text, uuid, timestamp, date, integer, jsonb, serial, primaryKey, index, uniqueIndex, boolean } from 'drizzle-orm/pg-core'
+import { pgTable, text, uuid, timestamp, date, integer, jsonb, serial, primaryKey, index, uniqueIndex, boolean, customType } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 
 const ts = (name) => timestamp(name, { withTimezone: true })
 const created = () => ts('created_at').notNull().defaultNow()
+const bytea = customType({ dataType: () => 'bytea' })
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -294,3 +295,20 @@ export const remoteActors = pgTable('remote_actors', {
   movedTo: text('moved_to'),
   fetchedAt: ts('fetched_at').notNull().defaultNow(),
 })
+
+/**
+ * Files an extension keeps for its person (lc.files, server/files.mjs): figures, tables, PDFs. Too big for the
+ * synced planner document, so they live here; the extension's records hold the file's id. Private to the account
+ * (deleted with it), inside the daily database backups, not in the JSON export or the pod yet.
+ */
+export const extFiles = pgTable('ext_files', {
+  id: text('id').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  plugin: text('plugin').notNull(), // the extension's registry name, e.g. alice/research
+  name: text('name').notNull(),
+  type: text('type').notNull().default('application/octet-stream'),
+  size: integer('size').notNull(),
+  sha256: text('sha256').notNull(),
+  data: bytea('data').notNull(),
+  createdAt: created(),
+}, (t) => [index('ext_files_user_plugin_idx').on(t.userId, t.plugin)])

@@ -27,6 +27,7 @@ const servable = (src, file) => { try { return rewriteImports(src, file, (spec) 
 import { createPreviewer } from './previewer.mjs'
 import { createPods, podClient } from './pod.mjs'
 import { createFederation } from './federation.mjs'
+import { createFiles, UPLOAD_BODY_MAX } from './files.mjs'
 import { settingsOf } from './schedule.mjs'
 import { EDITION_LANDINGS } from '../editions/index.js'
 
@@ -100,15 +101,17 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
   const registry = createRegistry(db, { log, upstream: cfg.registryUpstream })
   const vault = createVault(db, cfg)
   // internet for extensions: only the sites the installed, switched-on version declares (server/netfetch.mjs)
-  const net = createNet({
-    sitesOf: async (uid, plugin) => {
-      const [row] = await db.select({ manifest: pluginVersions.manifest, pulled: pluginVersions.pulled }).from(pluginInstalls)
-        .innerJoin(pluginVersions, eq(pluginVersions.hash, pluginInstalls.hash))
-        .where(and(eq(pluginInstalls.userId, uid), eq(pluginInstalls.packageName, String(plugin)), eq(pluginInstalls.enabled, true)))
-      if (!row || row.pulled) return null
-      return Array.isArray(row.manifest?.says?.internet) ? row.manifest.says.internet : []
-    },
-  })
+  /** The sites an installed, switched-on extension declares; null when it isn't installed and on (or was pulled). */
+  const sitesOf = async (uid, plugin) => {
+    const [row] = await db.select({ manifest: pluginVersions.manifest, pulled: pluginVersions.pulled }).from(pluginInstalls)
+      .innerJoin(pluginVersions, eq(pluginVersions.hash, pluginInstalls.hash))
+      .where(and(eq(pluginInstalls.userId, uid), eq(pluginInstalls.packageName, String(plugin)), eq(pluginInstalls.enabled, true)))
+    if (!row || row.pulled) return null
+    return Array.isArray(row.manifest?.says?.internet) ? row.manifest.says.internet : []
+  }
+  const net = createNet({ sitesOf })
+  // files for extensions (lc.files): uploads only while the extension is installed and switched on (server/files.mjs)
+  const files = createFiles(db, { isInstalled: async (uid, plugin) => (await sitesOf(uid, plugin)) !== null })
   const siteOf = (req) => cfg.appUrl || `http://${req?.headers?.host ?? 'localhost'}`
   const pods = createPods(db, { log, siteFor: siteOf })
   const fed = createFederation(db, { planner, cfg, log, siteOf, onSharesChanged: (user, req) => mirrorSoon(user, req) })
@@ -285,6 +288,23 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
     }
     const revRestore = url.pathname.match(/^\/api\/state\/revisions\/(\d+)\/restore$/)?.[1]
     if (revRestore && req.method === 'POST') return send(res, 200, await planner.restore(uid, Number(revRestore)))
+
+    // lc.files: an extension's files (server/files.mjs)
+    const fileId = url.pathname.match(/^\/api\/files\/([A-Za-z0-9_-]{8,40})$/)?.[1]
+    if (fileId && req.method === 'GET') {
+      const f = await files.read(uid, fileId)
+      if (!f) return send(res, 404, { error: 'no such file' })
+      const h = files.headersFor(f, { download: url.searchParams.get('download') === '1' })
+      if (req.headers['if-none-match'] === h.ETag) { res.writeHead(304, { ...SECURITY_HEADERS, ETag: h.ETag, 'Cache-Control': h['Cache-Control'] }); return res.end() }
+      res.writeHead(200, { ...SECURITY_HEADERS, ...h })
+      return res.end(f.data)
+    }
+    if (fileId && req.method === 'DELETE') return send(res, 200, await files.remove(uid, fileId, url.searchParams.get('plugin')))
+    if (url.pathname === '/api/files' && req.method === 'GET') return send(res, 200, await files.list(uid, url.searchParams.get('plugin')))
+    if (url.pathname === '/api/files' && req.method === 'POST') {
+      limit(`files:${uid}`, 60, 60000)
+      return send(res, 201, await files.upload(uid, await body(req, UPLOAD_BODY_MAX)))
+    }
 
     const inboxId = url.pathname.match(/^\/api\/federation\/inbox\/(\d+)$/)?.[1]
     if (inboxId && req.method === 'POST') return send(res, 200, await fed.setInbox(user, inboxId, (await body(req)).status))

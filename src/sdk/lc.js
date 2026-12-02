@@ -4,6 +4,7 @@ import { watch } from 'vue'
 import { state, toast } from '../store'
 import { buildTaxonomy } from './vocabulary.js'
 import { createDataDoor } from './data.js'
+import { serverFiles } from './filesClient.js'
 
 /* ── events ── */
 const listeners = new Map()
@@ -79,6 +80,8 @@ export function makeLc(pluginId) {
         return j
       },
     }),
+    /** Its own files on the server (figures, tables, PDFs): upload, list, url, remove. src/sdk/filesClient.js */
+    files: serverFiles(pluginId),
     connections: Object.freeze({
       /** Use a saved connection (the vault): the server adds the key, only for the site it was saved for. */
       async request(name, { method = 'GET', url, body } = {}) {

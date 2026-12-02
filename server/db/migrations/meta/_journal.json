@@ -85,6 +85,13 @@
       "when": 1795797657087,
       "tag": "0011_workshop_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796252092756,
+      "tag": "0012_ext_files",
+      "breakpoints": true
     }
   ]
 }

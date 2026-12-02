@@ -2,6 +2,7 @@
 // origin (no cookies, no storage, no network: the server's Content Security Policy blocks connect-src). Drafts are
 // full-power code, so they never run where the real planner is. The parent page sends { type: 'run', code, name }.
 import { buildTaxonomy } from '../sdk/vocabulary.js'
+import { memoryFiles } from '../sdk/filesClient.js'
 import { createDataDoor } from '../sdk/data.js'
 import { vocabOf, nsOfPkg, sdkOk } from '../sdk/manifest.js'
 import { KIT, KIT_CLASSES } from '../sdk/kit.js'
@@ -76,6 +77,7 @@ async function run({ code, files, name }) {
     ui: { toast: (m) => post({ type: 'toast', text: String(m).slice(0, 200) }), navigate: () => {}, theme: () => document.documentElement.dataset.theme || 'dark' },
     net: { get: async () => { throw new Error('No internet in the preview: it uses demo data (installed, lc.net.get works for the sites in says.internet)') } },
     connections: { request: async () => { throw new Error('Connections are off in the preview (no network): it uses demo data') } },
+    files: memoryFiles(), // kept in memory: the preview never touches the server
   })
   const SLOT_NAMES = { 'today.card': 'Today', 'week.strip': 'Plan week', 'strategy.plan': 'a strategic plan', 'todo.panel': 'a todo', 'settings.section': 'Settings' }
   const parts = [
