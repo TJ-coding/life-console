@@ -7,7 +7,7 @@
 //   Project: which questions are open, and what is each one's experiment doing? what's due next?
 //   Selected experiment: what's the plan so far, what happened, what backs it?
 //   Overview: what's due next, and where does each project stand?
-import { makeModel, Q_STATUS, X_STATUS, STAGES, isOpen, daysTo, todayISO, questionGlance, T } from './model.js'
+import { makeModel, cleanRows, Q_STATUS, X_STATUS, STAGES, isOpen, daysTo, todayISO, questionGlance, T } from './model.js'
 import { figureTex, tableTex, parseCsv, bytes } from './latex.js'
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -77,7 +77,7 @@ export const STYLES = `
 .lab .spacer { flex: 1; }
 /* panels */
 .lab .work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
-.lab .work.with-side { grid-template-columns: minmax(0, 1fr) 420px; }
+.lab .work.with-side { grid-template-columns: minmax(0, 1fr) 480px; }
 .lab .ph { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .lab .ph h2 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .lab .btn-on { border-color: var(--accent) !important; color: var(--accent) !important; }
@@ -140,6 +140,18 @@ export const STYLES = `
 .lab .log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .lab .log li { display: flex; gap: 8px; padding: 4px 0; font-size: 13px; border-top: 1px solid var(--border); }
 .lab .log li:first-child { border-top: 0; }
+.lab .side:focus { outline: none; }
+.lab .res { margin: 0; border: 1px solid var(--border); background: var(--surface); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.lab .res.answers { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.lab .res .fig { display: block; width: 100%; max-height: 360px; object-fit: contain; background: #fff; border: 1px solid var(--border); }
+.lab .res figcaption { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; }
+.lab .res figcaption input { flex: 1; font-size: 12.5px; }
+.lab .res .file { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+.lab .tbl-wrap { overflow-x: auto; max-height: 320px; overflow-y: auto; }
+.lab .tbl th { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--text); border-bottom: 1.5px solid var(--text); position: sticky; top: 0; background: var(--surface); }
+.lab .tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.lab .tbl-ed { border: 1px dashed var(--accent); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.lab .tbl-ed textarea { min-height: 96px; font-size: 12px; white-space: pre; }
 .lab .tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
 .lab .tbl td, .lab .tbl th { border-bottom: 1px solid var(--border); padding: 2px 6px; text-align: left; }
 /* overview */
@@ -167,8 +179,13 @@ export const STYLES = `
 export function mountPage(el, lc, { query = {} } = {}) {
   const m = makeModel(lc)
   const url = (id, download = false) => (id ? lc.files.url(id, { download }) : '')
+  /** Rows of an uploaded CSV/TSV, read once (by file id). */
+  const csvRows = new Map()
+  const isImage = (e) => e.kind === 'figure' && /^image\//.test(e.mime ?? '')
+  const extOf = (e) => (e.rows ? 'TABLE' : (String(e.name).split('.').pop() || 'file').toUpperCase())
+  const toTsv = (rows) => rows.map((r) => r.join('\t')).join('\n')
   const root = el.getRootNode()
-  const ui = { sel: query.s ? null : null, reveal: new Set(), openEv: null, showEv: true, more: false, newProject: false, addingX: null }
+  const ui = { sel: null, reveal: new Set(), draft: null, showEv: true, more: false, newProject: false, addingX: null }
   const byId = (type, id) => (id ? lc.data.list(type).find((r) => r.id === id) ?? null : null)
   const rec = (ref) => (ref ? lc.data.get(ref) : null)
   const projects = () => m.projects()
@@ -240,7 +257,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
             return `<div class="node x st-${esc(x.status)}${ui.sel === x.ref ? ' sel' : ''}" data-sel="${esc(x.ref)}">
               <div class="r"><span class="mono no">${no.get(x.ref)}</span><span class="nm">${esc(x.title)}</span>${outcome(x)}</div>
               <div class="r">${xStatus(x)}<span class="spacer"></span>${d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : ''}</div>
-              ${evs.length ? `<div class="thumbs">${evs.slice(0, 6).map((e) => (e.kind === 'figure' && /^image\//.test(e.mime) ? `<img src="${esc(url(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="fx">${esc((e.name.split('.').pop() || '').toUpperCase())}</span>`)).join('')}</div>` : ''}
+              ${evs.length ? `<div class="thumbs">${evs.slice(0, 6).map((e) => (isImage(e) ? `<img src="${esc(url(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="fx">${esc(extOf(e).slice(0, 5))}</span>`)).join('')}</div>` : ''}
             </div>`
           }).join('')}
           ${ui.addingX === q.ref
@@ -291,21 +308,25 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const evs = m.evidence(x.ref)
     const todos = m.todos(x)
     const d = isOpen(x) ? due(x.due) : null
-    const showResult = ['running', 'analysing', 'done'].includes(x.status) || x.outcome || x.results || ui.reveal.has(`${x.id}:result`)
+    const showResult = ['running', 'analysing', 'done'].includes(x.status) || x.outcome || x.results || evs.length || ui.draft?.ref === x.ref || ui.reveal.has(`${x.id}:result`)
     const log = x.log ?? []
-    const ev = ui.openEv ? evs.find((e) => e.ref === ui.openEv) : null
-    return `<section class="lc-panel side drop" data-drop="${esc(x.ref)}">${head('Experiment', d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : '')}<div class="body">
+    const nums = { figure: 0, table: 0 }
+    return `<section class="lc-panel side drop" tabindex="-1" data-drop="${esc(x.ref)}" data-paste="${esc(x.ref)}">${head('Experiment', d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : '')}<div class="body">
       <textarea class="ghost title-in" data-field="title" data-ref="${esc(x.ref)}" rows="1" aria-label="Experiment name">${esc(x.title)}</textarea>
       <div class="seg" role="group" aria-label="Status">${['planned', 'running', 'analysing', 'done'].map((k) => `<button class="${x.status === k ? 'on' : ''}" data-act="set" data-k="status" data-v="${k}" data-ref="${esc(x.ref)}">${X_GLYPH[k]} ${esc(X_STATUS[k])}</button>`).join('')}</div>
       ${grow(x, X_FIELDS)}
-      ${showResult ? `<div class="sec"><div class="h">Result</div>
+      ${showResult ? `<div class="sec res-sec"><div class="h">Results</div>
         <div class="seg" role="group" aria-label="Outcome">${[['supports', '✓ Supports'], ['refutes', '✗ Refutes'], ['inconclusive', '~ Inconclusive']].map(([k, v]) => `<button class="${x.outcome === k ? 'on' : ''}" data-act="set" data-k="outcome" data-v="${x.outcome === k ? '' : k}" data-ref="${esc(x.ref)}">${v}</button>`).join('')}</div>
         ${grow(x, [{ key: 'results', label: 'What happened', ph: 'Numbers, observations, surprises', area: true }])}
+        ${evs.map((e) => resultItem(e, q, e.kind === 'figure' || e.kind === 'table' ? ++nums[e.kind] : 0)).join('')}
+        ${ui.draft?.ref === x.ref ? tableEditor() : ''}
+        <div class="chips">
+          <label class="chip-add">+ Figure<input type="file" accept="image/*,application/pdf" multiple data-upload="${esc(x.ref)}" hidden></label>
+          ${ui.draft?.ref === x.ref ? '' : `<button class="chip-add" data-act="new-table" data-ref="${esc(x.ref)}">+ Table</button>`}
+          <label class="chip-add">+ Data file<input type="file" multiple data-upload="${esc(x.ref)}" hidden></label>
+        </div>
+        <div class="tiny lc-muted">Paste a screenshot or cells from Excel or Sheets into this panel, or drop files on it (10 MB each).</div>
       </div>` : ''}
-      <div class="sec"><div class="h">Evidence <span class="mono">${evs.length || ''}</span><span class="spacer"></span><label class="chip-add" style="text-transform:none;letter-spacing:0">+ Add files<input type="file" multiple data-upload="${esc(x.ref)}" style="display:none"></label></div>
-        ${evs.length ? `<div class="evgrid">${evs.map((e) => evThumb(e, q && m.supports(e, q.ref), true)).join('')}</div>` : '<div class="tiny lc-muted">Drop figures or result tables here (up to 10 MB each).</div>'}
-        ${ev ? evDetail(ev, q) : ''}
-      </div>
       <div class="sec"><div class="h">Log</div>
         <input class="ghost" data-add="log" data-ref="${esc(x.ref)}" placeholder="What did you do? (Enter)" aria-label="Log entry">
         ${log.length ? `<ul class="log">${log.slice(0, ui.reveal.has(`${x.id}:alllog`) ? 300 : 3).map((e) => `<li><span class="mono tiny lc-muted">${esc(e.at.slice(5, 10).replace('-', '/'))}</span><span style="flex:1">${esc(e.text)}</span><button class="addx" data-act="unlog" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="Remove">×</button></li>`).join('')}</ul>${log.length > 3 && !ui.reveal.has(`${x.id}:alllog`) ? `<button class="addx" data-reveal="alllog" data-ref="${esc(x.ref)}">Show all ${log.length}</button>` : ''}` : ''}
@@ -315,7 +336,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
         <input class="ghost" data-add="todo" data-ref="${esc(x.ref)}" placeholder="+ Next step (Enter)" aria-label="Next step">
       </div>
       <div class="sec"><div class="chips">
-        ${!showResult ? `<button class="chip-add" data-reveal="result" data-ref="${esc(x.ref)}">+ Result</button>` : ''}
+        ${!showResult ? `<button class="chip-add" data-reveal="result" data-ref="${esc(x.ref)}">+ Results: figures, tables</button>` : ''}
         <span class="spacer"></span>
         <select class="tiny" data-act="move" data-ref="${esc(x.ref)}" title="Move to another research question">${m.questions(p.ref).map((qq) => `<option value="${esc(qq.ref)}"${qq.ref === q?.ref ? ' selected' : ''}>→ ${esc(no.get(qq.ref))} ${esc(qq.title.slice(0, 40))}</option>`).join('')}</select>
         <button class="lc-btn sm" data-act="set" data-k="status" data-v="${x.status === 'abandoned' ? 'planned' : 'abandoned'}" data-ref="${esc(x.ref)}">${x.status === 'abandoned' ? 'Reopen' : 'Abandon'}</button>
@@ -323,26 +344,46 @@ export function mountPage(el, lc, { query = {} } = {}) {
       </div></div>
     </div></section>`
   }
-  function evThumb(e, answers, own = false) {
-    const pic = e.kind === 'figure' && /^image\//.test(e.mime) ? `<img src="${esc(url(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="mono">${esc((e.name.split('.').pop() || 'file').toUpperCase())}</span>`
-    return `<button class="ev${ui.openEv === e.ref ? ' on' : ''}" data-act="${own ? 'ev' : 'supports-click'}" data-ref="${esc(e.ref)}" title="${esc(e.title)}">${pic}${answers ? '<span class="ans" title="Answers the question">✓</span>' : ''}</button>`
+  function evThumb(e, answers) {
+    const pic = isImage(e) ? `<img src="${esc(url(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="mono">${esc(extOf(e))}</span>`
+    return `<button class="ev${answers ? ' on' : ''}" data-act="supports-click" data-ref="${esc(e.ref)}" title="${esc(e.title)}">${pic}${answers ? '<span class="ans" title="Answers the question">✓</span>' : ''}</button>`
   }
-  function evDetail(e, q) {
-    return `<div class="evd">
-      <input class="ghost" data-field="title" data-ref="${esc(e.ref)}" value="${esc(e.title)}" aria-label="Caption" placeholder="Caption">
-      <div class="tiny mono lc-muted">${esc(e.kind)} · ${esc(e.name)} · ${esc(bytes(e.size))}</div>
+  const tableHtml = (rows, max = 40) => `<div class="tbl-wrap"><table class="tbl">${rows.slice(0, max).map((r, i) => `<tr>${r.map((c) => (i ? `<td${/^[-+]?[\d.,]+%?$/.test(c) ? ' class="num"' : ''}>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table></div>${rows.length > max ? `<div class="tiny lc-muted">… ${rows.length - max} more rows</div>` : ''}`
+  /** One result: a figure or table shown as it will be in the paper (numbered, captioned), or a data file. */
+  function resultItem(e, q, n) {
+    const rq = q ? numbers(project()).get(q.ref) : ''
+    const answers = q && m.supports(e, q.ref)
+    const what = e.kind === 'figure' ? `Figure ${n}` : e.kind === 'table' ? `Table ${n}` : 'File'
+    let body = ''
+    if (isImage(e)) body = `<a href="${esc(url(e.fileId))}" target="_blank" rel="noopener"><img class="fig" src="${esc(url(e.fileId))}" alt="${esc(e.title)}" loading="lazy"></a>`
+    else if (e.rows) body = tableHtml(e.rows)
+    else if (e.kind === 'table') body = csvRows.has(e.fileId) ? tableHtml(csvRows.get(e.fileId)) : `<div class="tiny lc-muted" data-csv="${esc(e.fileId)}">Loading table…</div>`
+    else body = `<div class="file">${icon('description', 'sm')}<span class="mono tiny">${esc(e.name)} · ${esc(bytes(e.size))}</span></div>`
+    return `<figure class="res${answers ? ' answers' : ''}">
+      ${e.kind === 'table' ? cap() : ''}${body}${e.kind !== 'table' ? cap() : ''}
       <div class="acts">
-        <a class="lc-btn sm" href="${esc(url(e.fileId))}" target="_blank" rel="noopener">Open</a>
-        <a class="lc-btn sm" href="${esc(url(e.fileId, true))}" download="${esc(e.name)}">Download</a>
+        ${q ? `<button class="lc-btn sm${answers ? ' primary' : ''}" data-act="supports" data-ref="${esc(e.ref)}" data-q="${esc(q.ref)}" title="Mark it as evidence that answers ${esc(rq)}">${answers ? `✓ Answers ${esc(rq)}` : `Answers ${esc(rq)}?`}</button>` : ''}
         ${e.kind === 'figure' || e.kind === 'table' ? `<button class="lc-btn sm" data-act="latex" data-ref="${esc(e.ref)}">Copy LaTeX</button>` : ''}
-        ${e.kind === 'table' ? `<button class="lc-btn sm" data-act="peek" data-ref="${esc(e.ref)}">Preview</button>` : ''}
-        ${q ? `<button class="lc-btn sm${m.supports(e, q.ref) ? ' primary' : ''}" data-act="supports" data-ref="${esc(e.ref)}" data-q="${esc(q.ref)}">${m.supports(e, q.ref) ? '✓ Answers the question' : 'Answers the question?'}</button>` : ''}
-        <button class="lc-btn sm danger" data-act="delete" data-ref="${esc(e.ref)}">${icon('delete', 'sm')}</button>
+        ${e.rows ? `<button class="lc-btn sm" data-act="edit-table" data-ref="${esc(e.ref)}">Edit</button>` : `<a class="lc-btn sm" href="${esc(url(e.fileId, true))}" download="${esc(e.name)}" title="Download">${icon('download', 'sm')}</a>`}
+        <button class="lc-btn sm danger" data-act="delete" data-ref="${esc(e.ref)}" title="Delete">${icon('delete', 'sm')}</button>
       </div>
-      <div class="peek" data-peek="${esc(e.ref)}"></div>
+    </figure>`
+    function cap() { return `<figcaption><b class="mono">${what}.</b><input class="ghost" data-field="title" data-ref="${esc(e.ref)}" value="${esc(e.title)}" placeholder="Caption" aria-label="${what} caption"></figcaption>` }
+  }
+  function tableEditor() {
+    const dr = ui.draft
+    return `<div class="tbl-ed">
+      <div class="tiny upper lc-muted">${dr.editRef ? 'Edit table' : 'New table'}</div>
+      <input class="ghost" data-draft="title" value="${esc(dr.title)}" placeholder="Caption, e.g. Probe accuracy by layer">
+      <textarea class="ghost mono" data-draft="text" rows="6" placeholder="Paste cells from Excel, Sheets or a CSV, or type: one row per line, cells split by commas or tabs. The first row is the header.">${esc(dr.text)}</textarea>
+      <div data-draft-preview>${draftPreview()}</div>
+      <div class="acts"><button class="lc-btn sm primary" data-act="save-table">Save table</button><button class="lc-btn sm" data-act="cancel-table">Cancel</button></div>
     </div>`
   }
-
+  function draftPreview() {
+    const rows = cleanRows(parseCsv(ui.draft?.text ?? '', { max: 200 }))
+    return rows.length ? `${tableHtml(rows, 8)}<div class="tiny lc-muted mono">${rows.length - 1} rows × ${rows[0].length} columns</div>` : ''
+  }
   function projectView(p) {
     const i = projects().findIndex((x) => x.id === p.id)
     const d = p.due ? due(p.due) : null
@@ -429,8 +470,9 @@ export function mountPage(el, lc, { query = {} } = {}) {
   function render() {
     dirty = false
     const p = project()
-    if (ui.sel && !rec(ui.sel)) { ui.sel = null; ui.openEv = null }
+    if (ui.sel && !rec(ui.sel)) { ui.sel = null; ui.draft = null }
     try { el.innerHTML = p ? projectView(p) : overview() } catch (e) { el.innerHTML = `<p class="lc-danger">${esc(e.message)}</p>` }
+    for (const box of el.querySelectorAll('[data-csv]')) loadCsv(box.dataset.csv)
   }
   const soon = () => { if (busy()) { dirty = true; return } render() }
   const fail = (e) => lc.ui.toast(e?.message ?? String(e))
@@ -438,29 +480,64 @@ export function mountPage(el, lc, { query = {} } = {}) {
 
   async function upload(xRef, files) {
     const x = rec(xRef)
-    for (const f of [...files]) { try { const ev = await m.addEvidence(x, f); ui.openEv = ev.ref; lc.ui.toast(`Saved ${f.name}`) } catch (e) { fail(e) } }
+    for (const f of [...files]) { try { await m.addEvidence(x, f); lc.ui.toast(`Saved ${f.name}`) } catch (e) { fail(e) } }
     render()
   }
+  async function loadCsv(fileId) {
+    if (csvRows.has(fileId)) return
+    csvRows.set(fileId, [])
+    try { csvRows.set(fileId, cleanRows(parseCsv(await (await lc.files.blob(fileId)).text(), { max: 200 }))) } catch { csvRows.delete(fileId); return }
+    if (!busy()) render(); else dirty = true
+  }
   async function latex(ev) {
-    const text = ev.kind === 'table'
-      ? tableTex(parseCsv(await (await lc.files.blob(ev.fileId)).text(), { max: 200 }), { caption: ev.title, label: ev.label || ev.title })
-      : figureTex({ name: ev.name, caption: ev.title, label: ev.label || ev.title })
+    const rows = ev.rows ?? (ev.kind === 'table' ? parseCsv(await (await lc.files.blob(ev.fileId)).text(), { max: 200 }) : null)
+    const text = rows ? tableTex(rows, { caption: ev.title, label: ev.label || ev.title }) : figureTex({ name: ev.name, caption: ev.title, label: ev.label || ev.title })
     await navigator.clipboard.writeText(text)
-    lc.ui.toast(ev.kind === 'table' ? 'LaTeX table copied' : `LaTeX figure copied (file: figures/${ev.name})`)
+    lc.ui.toast(rows ? 'LaTeX table copied' : `LaTeX figure copied (file: figures/${ev.name})`)
   }
-  async function peek(ev) {
-    const box = el.querySelector(`[data-peek="${CSS.escape(ev.ref)}"]`)
-    if (!box) return
-    if (box.innerHTML) { box.innerHTML = ''; return }
-    const rows = parseCsv(await (await lc.files.blob(ev.fileId)).text(), { max: 12 })
-    box.innerHTML = `<table class="tbl">${rows.map((r, i) => `<tr>${r.map((c) => (i ? `<td>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table>`
+  function saveTable() {
+    const dr = ui.draft
+    const rows = cleanRows(parseCsv(dr.text, { max: 200 }))
+    if (!rows.length) { lc.ui.toast('Paste or type the table first'); return }
+    if (dr.editRef) m.updateTable(rec(dr.editRef), { title: dr.title, rows })
+    else m.addTable(rec(dr.ref), { title: dr.title, rows })
+    ui.draft = null
+    render()
   }
-
+  /** Paste into the experiment panel: an image becomes a figure, cells from a spreadsheet a new table. */
+  async function onPaste(e) {
+    const zone = e.target.closest?.('[data-paste]')
+    if (!zone) return
+    const t = e.target
+    if (/^(INPUT|TEXTAREA)$/.test(t.tagName) && !(t.dataset.draft === 'text')) {
+      if (![...(e.clipboardData?.files ?? [])].some((f) => f.type.startsWith('image/'))) return
+    }
+    const xRef = zone.dataset.paste
+    const imgs = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
+    if (imgs.length) {
+      e.preventDefault()
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
+      await upload(xRef, imgs.map((f, i) => new File([f], `figure-${stamp}${i ? `-${i}` : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type })))
+      return
+    }
+    const text = e.clipboardData?.getData('text/plain') ?? ''
+    if (t.dataset?.draft === 'text' || !/[\t,].*\n/s.test(text)) return
+    e.preventDefault()
+    ui.draft = { ref: xRef, editRef: null, title: '', text }
+    render()
+    focusSoon('[data-draft="title"]')
+  }
+  const onInput = (e) => {
+    const k = e.target.dataset?.draft
+    if (!k || !ui.draft) return
+    ui.draft[k] = e.target.value
+    if (k === 'text') { const box = el.querySelector('[data-draft-preview]'); if (box) box.innerHTML = draftPreview() }
+  }
   const onClick = async (e) => {
     const t = e.target.closest('[data-go],[data-act],[data-sel],[data-reveal]')
     if (!t || !el.contains(t)) return
     if (t.dataset.go) { e.preventDefault(); lc.ui.navigate(t.dataset.go); return }
-    if (t.dataset.sel) { ui.sel = ui.sel === t.dataset.sel && t.classList.contains('node') ? null : t.dataset.sel; ui.openEv = null; render(); return }
+    if (t.dataset.sel) { ui.sel = ui.sel === t.dataset.sel && t.classList.contains('node') ? null : t.dataset.sel; ui.draft = null; render(); return }
     if (t.dataset.reveal) { const r = rec(t.dataset.ref); ui.reveal.add(`${r.id}:${t.dataset.reveal}`); render(); focusSoon(`[data-field="${t.dataset.reveal}"][data-ref="${CSS.escape(r.ref)}"]`); return }
     const act = t.dataset.act
     const r = rec(t.dataset.ref)
@@ -471,25 +548,28 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (act === 'toggle-ev') { ui.showEv = !ui.showEv; render() }
       else if (act === 'more') { ui.more = !ui.more; render() }
       else if (act === 'close') { ui.sel = null; render() }
-      else if (act === 'ev') { ui.openEv = ui.openEv === t.dataset.ref ? null : t.dataset.ref; render() }
+      else if (act === 'new-table') { ui.draft = { ref: t.dataset.ref, editRef: null, title: '', text: '' }; render(); focusSoon('[data-draft="text"]') }
+      else if (act === 'edit-table' && r) { ui.draft = { ref: m.parentRef(r), editRef: r.ref, title: r.title, text: toTsv(r.rows ?? []) }; render(); focusSoon('[data-draft="text"]') }
+      else if (act === 'save-table') saveTable()
+      else if (act === 'cancel-table') { ui.draft = null; render() }
       else if (act === 'set' && r) { m.update(r, { [t.dataset.k]: t.dataset.v }); render() }
       else if (act === 'supports' && r) { m.toggleSupports(r, t.dataset.q); render() }
       else if (act === 'supports-click' && r) { const q = rec(ui.sel); if (q?.type === T.question) { m.toggleSupports(r, q.ref); render() } }
       else if (act === 'unlog' && r) { m.removeLog(r, t.dataset.id); render() }
       else if (act === 'latex' && r) await latex(r)
-      else if (act === 'peek' && r) await peek(r)
       else if (act === 'delete' && r) {
         const what = { [T.project]: 'this project with its questions, experiments and evidence files', [T.question]: 'this question with its experiments and evidence files', [T.experiment]: 'this experiment and its evidence files', [T.evidence]: 'this file' }[r.type]
         if (!confirm(`Delete ${what}? Todos stay on your planner.`)) return
         await m.remove(r)
         if (r.type === T.project) { lc.ui.navigate(href({ all: '1' })); return }
-        if (r.type === T.evidence) ui.openEv = null; else ui.sel = null
+        if (r.type !== T.evidence) ui.sel = null
         render()
       }
     } catch (err) { fail(err) }
   }
   const onKey = (e) => {
     const t = e.target
+    if (e.key === 'Escape' && ui.draft) { ui.draft = null; render(); return }
     if (e.key === 'Escape') { if (ui.addingX || ui.addingQ || ui.newProject) { ui.addingX = null; ui.addingQ = false; ui.newProject = false; render(); return } if (ui.sel) { ui.sel = null; render(); return } }
     if (e.key !== 'Enter' || e.isComposing) return
     if (!t.dataset?.add) { if (t.dataset?.sel && t.classList.contains('node')) { ui.sel = t.dataset.sel; render() } return }
@@ -531,6 +611,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
   el.addEventListener('click', onClick)
   el.addEventListener('keydown', onKey)
   el.addEventListener('change', onChange)
+  el.addEventListener('input', onInput)
+  el.addEventListener('paste', onPaste)
   el.addEventListener('focusout', onFocusOut)
   for (const ev of ['dragover', 'dragleave', 'drop']) el.addEventListener(ev, onDrag)
   const off = lc.on('record.changed', soon)

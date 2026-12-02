@@ -76,6 +76,22 @@ test('lab: next steps are todos; deleting a project removes its records and file
   assert.equal(state.todos.length, 1, 'todos stay on the planner')
 })
 
+test('lab: a typed or pasted table is evidence kept in the record', () => {
+  const { m, files } = setup()
+  const q = m.addQuestion(m.addProject('P').ref, 'Q')
+  const x = m.addExperiment(q.ref, 'X')
+  const t = m.addTable(x, { title: ' Accuracy ', rows: parseCsv('model\tacc\nA\t0.91\nB\t0.88\n\n') })
+  assert.equal(t.kind, 'table')
+  assert.equal(t.title, 'Accuracy')
+  assert.deepEqual(t.rows, [['model', 'acc'], ['A', '0.91'], ['B', '0.88']])
+  assert.equal(files.size, 0, 'no upload')
+  assert.deepEqual(m.evidence(x.ref).map((e) => e.id), [t.id])
+  m.updateTable(t, { rows: [['a'], ['1', '2']] })
+  assert.deepEqual(m.get(t.ref).rows, [['a', ''], ['1', '2']], 'made rectangular')
+  m.toggleSupports(m.get(t.ref), q.ref)
+  assert.equal(m.supporting(q.ref).length, 1)
+})
+
 test('lab: LaTeX for figures and tables; CSV with quotes; kinds', () => {
   assert.equal(tex('50% of a_b & {c}'), '50\\% of a\\_b \\& \\{c\\}')
   assert.equal(slug('Loss vs. steps (Llama)'), 'loss-vs-steps-llama')

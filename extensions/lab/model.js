@@ -141,6 +141,16 @@ export function makeModel(lc) {
       d.relate(ev.ref, 'partOf', x.ref)
       return ev
     },
+    /** A table typed or pasted in (kept in the record, no file): rows of cells, the first row the header. */
+    addTable(x, { title = '', rows }) {
+      const t = String(title).trim() || 'Results table'
+      const ev = d.create(T.evidence, { title: t, kind: 'table', rows: cleanRows(rows), name: '', mime: '', size: 0, fileId: '', label: slug(t) })
+      d.relate(ev.ref, 'partOf', x.ref)
+      return ev
+    },
+    updateTable(ev, { title, rows }) {
+      return d.update(ev.ref, { ...(title !== undefined ? { title: String(title).trim() || ev.title } : {}), ...(rows ? { rows: cleanRows(rows) } : {}) })
+    },
     toggleSupports(ev, questionRef) {
       if (m.supports(ev, questionRef)) d.unrelate(ev.ref, 'supports', questionRef)
       else d.relate(ev.ref, 'supports', questionRef)
@@ -162,6 +172,15 @@ export function makeModel(lc) {
     },
   }
   return m
+}
+
+export const TABLE_MAX = { rows: 200, cols: 30, cell: 200 }
+/** Trimmed, rectangular, within TABLE_MAX; empty trailing rows dropped. */
+export function cleanRows(rows) {
+  const r = (Array.isArray(rows) ? rows : []).slice(0, TABLE_MAX.rows).map((row) => (Array.isArray(row) ? row : []).slice(0, TABLE_MAX.cols).map((c) => String(c ?? '').trim().slice(0, TABLE_MAX.cell)))
+  while (r.length && r[r.length - 1].every((c) => !c)) r.pop()
+  const w = Math.max(0, ...r.map((row) => row.length))
+  return r.map((row) => [...row, ...Array(w - row.length).fill('')])
 }
 
 /** A question's state for its glance: answered with evidence, answered without (needs some), or its status. */
