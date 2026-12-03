@@ -127,6 +127,26 @@ Files are private to the account and go when it is deleted. An extension uploads
 
 `agents` in the manifest is plain text (up to 6000 characters) for AI agents that edit the extension's records over the Life Console MCP: its types, their fields and allowed values, and which links hold the structure. `extension_data` shows it before the records. Write what an agent needs to add or change a record the way your page would, and what it should leave alone.
 
+## Briefs for agents
+
+An extension that keeps work in a tree (projects → questions → experiments) can describe it in the manifest's `brief`, and the MCP's `extension_brief` shows that work to an agent as the person sees it: what's open, soonest due first, with its plan and last log; what needs attention; the tree with the page's labels (RP-01, RQ1, EX1.2); one item in full on request. `today` ends with a line for it, and labels work as refs in `change_extension_data`. Extensions run no server code, so `brief` is a description, not a function:
+
+```js
+brief: {
+  title: 'Research lab',
+  levels: [                       // a tree held by partOf links, root first; numbered by `order`, then creation
+    { type: 'lab.Project', prefix: 'RP', fields: { aim: 'aim' } },          // RP-01
+    { type: 'lab.Question', prefix: 'RQ', status: 'status', fields: {} },   // RQ1
+    { type: 'lab.Experiment', prefix: 'EX', title: 'experiments', status: 'status', closed: ['done', 'abandoned'],
+      due: 'due', log: 'log', fields: { hypothesis: 'hypothesis', dv: 'measures' } },  // EX1.2
+  ],
+  results: { type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table'], rows: 'rows', file: 'fileId', answers: 'supports' },
+  flags: [{ type: 'lab.Question', when: { status: 'answered' }, without: { link: 'supports', from: 'lab.Evidence' }, say: 'answered, but no result backs it' }],
+}
+```
+
+`fields` maps a field to the name the person knows it by. Number records the way your page does (by `order`), so the labels match. `extensions/lab` is the worked example.
+
 ## Consent declarations
 
 What a person sees at install comes from the manifest and the registry: name, author, version, `replaces`, `says`, automated check results, reports. Updates show what changed, with new sites and new replacements highlighted.

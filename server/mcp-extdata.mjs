@@ -62,9 +62,10 @@ const fieldsOf = (f) => {
  * Each change: { op: 'create', type, fields } · { op: 'update', ref, fields } (merged; a null value removes the field)
  * · { op: 'delete', ref } · { op: 'link' | 'unlink', from, link, to } (one end its own record; `to` may be a planner
  * record by its usual id: core.Todo/T-12, core.Deadline/D-3, core.Plan/SP-01). A create may say `as: 'q1'`; later
- * changes in the same call refer to it as `$q1`.
+ * changes in the same call refer to it as `$q1`. { op: 'append', ref, field, text } adds a dated entry
+ * ({ id, at, text }) to the front of a list field (a log). `resolve` turns brief labels (EX1.2) into refs.
  */
-export function changeData(state, { pkg, changes }, now = new Date().toISOString()) {
+export function changeData(state, { pkg, changes, resolve = (r) => r }, now = new Date().toISOString()) {
   const ns = nsOfPkg(pkg)
   if (!Array.isArray(changes) || !changes.length) throw bad('changes must be a non-empty list')
   if (changes.length > MAX_CHANGES) throw bad(`at most ${MAX_CHANGES} changes at once`)
@@ -72,7 +73,12 @@ export function changeData(state, { pkg, changes }, now = new Date().toISOString
   const lines = []
   const alias = {}
   const relations = clone(state.relations ?? [])
-  const deref = (ref) => (String(ref ?? '').startsWith('$') ? alias[String(ref).slice(1)] ?? (() => { throw bad(`${ref}: no record made with as: '${String(ref).slice(1)}' earlier in this call`) })() : String(ref ?? ''))
+  const deref = (ref) => {
+    const r = String(ref ?? '').trim()
+    if (!r.startsWith('$')) return resolve(r)
+    if (!alias[r.slice(1)]) throw bad(`${r}: no record made with as: '${r.slice(1)}' earlier in this call`)
+    return alias[r.slice(1)]
+  }
   /** A link end: one of this extension's records (`type/id`), or a planner record given its stable `~uid` ref. */
   const end = (ref) => {
     const r = deref(ref)
@@ -119,6 +125,17 @@ export function changeData(state, { pkg, changes }, now = new Date().toISOString
       if (work[i].by !== pkg) throw bad(`${c.ref} was made by ${work[i].by}, not ${pkg}: it can't be deleted from here`)
       work.splice(i, 1)
       lines.push(`Deleted ${c.ref}`)
+    } else if (op === 'append') {
+      const i = find(c.ref)
+      const field = String(c.field ?? '')
+      if (!/^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(field) || LOCKED.has(field)) throw bad(`field must be a field name, got ${c.field}`)
+      const text = String(c.text ?? '').trim().slice(0, 2000)
+      if (!text) throw bad('Give the text to append.')
+      const rec = work[i]
+      if (rec[field] !== undefined && !Array.isArray(rec[field])) throw bad(`${c.ref}'s ${field} isn't a list`)
+      rec[field] = [{ id: randomId(8), at: now, text }, ...(rec[field] ?? [])].slice(0, 300)
+      rec.updatedAt = now
+      lines.push(`Appended to ${rec.type}/${rec.id} ${field}: ${text.slice(0, 80)}`)
     } else if (op === 'link' || op === 'unlink') {
       if (!LINKS[c.link]) throw bad(`link must be one of ${Object.keys(LINKS).join(', ')}, got ${c.link}`)
       const a = end(c.from), b = end(c.to)
@@ -132,7 +149,7 @@ export function changeData(state, { pkg, changes }, now = new Date().toISOString
         for (let i = relations.length - 1; i >= 0; i--) if (same(relations[i]) && relations[i].by === pkg) relations.splice(i, 1)
         lines.push(relations.length < before ? `Unlinked ${deref(c.from)} ${c.link} ${deref(c.to)}` : `No such link made by ${pkg}: ${deref(c.from)} ${c.link} ${deref(c.to)}`)
       }
-    } else throw bad(`op must be create, update, delete, link or unlink, got ${op}`)
+    } else throw bad(`op must be create, update, delete, append, link or unlink, got ${op}`)
   }
   // deleted records' links go with them, as lc.data.delete does
   const gone = new Set((state.entities ?? []).filter((r) => mine(ns)(r) && !work.some((w) => w.id === r.id && w.type === r.type)).map((r) => `${r.type}/${r.id}`))

@@ -8,6 +8,8 @@ import { vocabOf } from '../src/sdk/manifest.js'
 import { checkFiles } from '../src/sdk/files.js'
 import { checkFilesCode } from '../server/registry.mjs'
 import { makeModel, TYPES, questionGlance } from '../extensions/lab/model.js'
+import { brief, resolve, todayLine, cleanBrief } from '../server/mcp-brief.mjs'
+import { BRIEF } from '../extensions/lab/agents.js'
 import { parseCsv, tableTex, figureTex, tex, slug, kindOf } from '../extensions/lab/latex.js'
 
 function setup() {
@@ -113,6 +115,51 @@ test('lab: reconcile picks up changes made elsewhere (an agent over MCP): done, 
   const before = JSON.stringify(state)
   m.reconcile()
   assert.equal(JSON.stringify(state), before, 'nothing to do: nothing written')
+})
+
+test('lab: the brief for agents reads the records as the page shows them', async () => {
+  const { m, state } = setup()
+  state.settings = { timezone: 'UTC' }
+  const cfg = cleanBrief(BRIEF)
+  const ms = Date.parse('2026-12-03T09:00:00Z')
+  const p = m.addProject('Hubness in KG probing')
+  m.update(p, { aim: 'Show hubness explains probe disagreement' })
+  const q1 = m.addQuestion(p.ref, 'Is disagreement caused by hubs?')
+  const q2 = m.addQuestion(p.ref, 'Does centered cosine fix it?')
+  const x1 = m.addExperiment(q1.ref, 'Hub score per layer')
+  const x2 = m.addExperiment(q1.ref, 'Correlate with disagreement')
+  const x3 = m.addExperiment(q2.ref, 'Centered cosine on Pythia')
+  m.update(x1, { status: 'done', outcome: 'supports', results: 'Hub score rises from 0.12 to 0.83 by layer 32' })
+  m.update(x2, { status: 'running', due: '2026-12-05', hypothesis: 'r > 0.5', dv: 'Spearman r' })
+  m.addLog(m.get(x2.ref), 'Started the sweep on 4 GPUs')
+  m.update(x3, { due: '2026-12-20' })
+  const t = m.addTable(m.get(x1.ref), { title: 'Hub score by layer', rows: [['layer', 'hub'], ['4', '0.12'], ['32', '0.83']] })
+  m.update(q2, { status: 'answered' })
+
+  const out = brief(state, { pkg: 'tj/lab', cfg, ms })
+  assert.match(out, /Open experiments \(soonest due first\):\n- RP-01 EX1\.2 Correlate with disagreement: running, due 2026-12-05 \(in 2d\)/)
+  assert.match(out, /under RP-01 Hubness in KG probing › RQ1 Is disagreement caused by hubs\?/)
+  assert.match(out, /hypothesis: r > 0\.5 · measures: Spearman r/)
+  assert.match(out, /last log \d{4}-\d\d-\d\d: Started the sweep on 4 GPUs/)
+  assert.ok(out.indexOf('EX1.2 Correlate') < out.indexOf('EX2.1 Centered'), 'soonest due first')
+  assert.match(out, /Needs attention:\n- RP-01 RQ2 Does centered cosine fix it\?: marked answered, but no result backs it/)
+  assert.match(out, /EX1\.1 Hub score per layer \(done; outcome supports; found: Hub score rises from 0\.12 to 0\.83 by layer 32; Table 1 "Hub score by layer"\)/)
+
+  const one = brief(state, { pkg: 'tj/lab', cfg, ms, item: 'EX1.2' })
+  assert.match(one, /^# RP-01 EX1\.2 Correlate with disagreement\nref lab\.Experiment\//)
+  assert.match(one, /in RQ1 Is disagreement caused by hubs\?/)
+  assert.match(one, /What its siblings found:\n- EX1\.1 Hub score per layer: supports; Hub score rises/)
+  assert.match(one, /\(not filled in: .*method/)
+  const done = brief(state, { pkg: 'tj/lab', cfg, ms, item: 'EX1.1' })
+  assert.match(done, /Results:\n- Table 1: Hub score by layer \(ref lab\.Evidence\/\w+\)\n {4}layer\thub\n {4}4\t0\.12/)
+
+  assert.equal(resolve(state, cfg, 'EX2.1'), x3.ref)
+  assert.equal(resolve(state, cfg, 'RP-01 RQ2'), q2.ref)
+  assert.equal(resolve(state, cfg, t.ref), t.ref, 'refs pass through')
+  m.addQuestion(m.addProject('Second').ref, 'Another')
+  assert.throws(() => resolve(state, cfg, 'RQ1'), /more than one project.*'RP-01 RQ1'/)
+  assert.match(todayLine(state, { pkg: 'tj/lab', cfg, ms }), /^- Research lab: 2 open, 1 due within a week; next RP-01 EX1\.2 "Correlate with disagreement" in 2d/)
+  assert.equal(cleanBrief({ levels: 'nope' }), null)
 })
 
 test('lab: LaTeX for figures and tables; CSV with quotes; kinds', () => {

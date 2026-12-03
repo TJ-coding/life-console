@@ -5,6 +5,7 @@
 //
 // The server never runs plugin code. The manifest fields it stores (title, version, sdk, says, replaces) come with
 // the upload; the checks compare what the code does with what it says.
+import { cleanBrief } from './mcp-brief.mjs'
 import crypto from 'node:crypto'
 import { and, eq, desc, inArray, isNull, or, sql } from 'drizzle-orm'
 import { pluginPackages, pluginVersions, pluginInstalls, pluginReports, pluginLikes, pluginProposals, users, shares, workshopDrafts } from './db/schema.js'
@@ -216,6 +217,8 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
       // where it shows up (from the workshop's preview; shown at install, so people know where to look)
       // a note for AI agents that edit its records over MCP: its types, fields and links (shown by extension_data)
       ...(m.agents ? { agents: clip(String(m.agents), 6000) } : {}),
+      // its shape, for the MCP's extension_brief (server/mcp-brief.mjs)
+      ...(cleanBrief(m.brief) ? { brief: cleanBrief(m.brief) } : {}),
       shows: { slots: (Array.isArray(m.shows?.slots) ? m.shows.slots : []).filter((x) => /^[a-z]+\.[a-z]+$/.test(x)).slice(0, 10), pages: Math.max(0, Math.min(10, Number(m.shows?.pages) || 0)) },
     }
     const checks = checkFilesCode(files, manifest.says)
@@ -478,7 +481,7 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
         pkg: r.packageName, hash: r.hash, version: v?.version ?? '?', title: pkgBy[r.packageName]?.title ?? r.packageName, icon: pkgBy[r.packageName]?.icon ?? 'extension',
         description: pkgBy[r.packageName]?.description ?? '', mine: pkgBy[r.packageName]?.ownerId === uid, visibility: pkgBy[r.packageName]?.visibility ?? 'private',
         downloads: pkgBy[r.packageName]?.downloads ?? 0, likes: lk.n[r.packageName] ?? 0, liked: lk.mine.has(r.packageName), upstream: !!pkgBy[r.packageName]?.upstream, forkedFrom: pkgBy[r.packageName]?.forkedFrom ?? null,
-        enabled: r.enabled && !!v && !v.pulled, pulled: !!v?.pulled, pulledReason: v?.pulledReason ?? '', says: v?.manifest?.says ?? {}, agents: v?.manifest?.agents ?? '',
+        enabled: r.enabled && !!v && !v.pulled, pulled: !!v?.pulled, pulledReason: v?.pulledReason ?? '', says: v?.manifest?.says ?? {}, agents: v?.manifest?.agents ?? '', brief: v?.manifest?.brief ?? null,
         update: l && l.hash !== r.hash ? { version: l.version, hash: l.hash, changelog: l.changelog } : null,
         preload: pre[r.hash] ?? [],
       }

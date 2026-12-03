@@ -724,6 +724,48 @@ test("an extension's links, notes for agents and files over MCP", async () => {
   assert.equal((await t('extension_files', { name: pkg })).isError, true, 'files need planner access too')
 })
 
+test("an extension's brief over MCP: labels, today's line, labels as refs, append to a log", async () => {
+  const ivy = client()
+  await ivy('POST', '/api/auth/signup', { email: 'brief-ivy@x.test', password: 'pw-brief-1234' }, OWN_IP)
+  const brief = { title: 'Lab', levels: [{ type: 'lab.P', prefix: 'RP' }, { type: 'lab.X', prefix: 'EX', title: 'experiments', status: 'status', closed: ['done'], due: 'due', log: 'log', fields: { hypothesis: 'hypothesis' } }] }
+  const pub = await ivy('POST', '/api/registry/publish', { name: 'lab', code: CODE.replace("title: 'Habits'", "title: 'Lab'").replaceAll('habits.', 'lab.'), visibility: 'private', manifest: { title: 'Lab', brief: { ...brief, evil: '<script>' } } })
+  assert.equal(pub.status, 201, JSON.stringify(pub.body))
+  const pkg = `${(await ivy('GET', '/api/auth/me')).body.user.handle}/lab`
+  const soon = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10)
+  const state = { schemaVersion: 2, settings: { timezone: 'UTC' }, todos: [], deadlines: [], plans: [], entities: [
+    { id: 'p1', type: 'lab.P', by: pkg, title: 'Hubness', order: 1, createdAt: 'a', updatedAt: 'a' },
+    { id: 'x1', type: 'lab.X', by: pkg, title: 'Sweep layers', status: 'running', due: soon, hypothesis: 'rises late', order: 1, createdAt: 'a', updatedAt: 'a' },
+    { id: 'x2', type: 'lab.X', by: pkg, title: 'Old run', status: 'done', order: 2, createdAt: 'a', updatedAt: 'a' },
+  ], relations: [{ id: 'r1', s: 'lab.X/x1', p: 'partOf', o: 'lab.P/p1', by: pkg }, { id: 'r2', s: 'lab.X/x2', p: 'partOf', o: 'lab.P/p1', by: pkg }] }
+  assert.equal((await ivy('PUT', '/api/state', { state, baseVersion: 0 })).status, 200)
+  await confirm(ivy, `do=install&pkg=${pkg}&hash=${pub.body.hash}`)
+  const tok = await mcpToken(ivy)
+  await confirm(ivy, 'do=claude-planner')
+  const t = async (name, args) => { const r = await mcpTool(tok, name, args); return { ...r, text: r.content[0].text } }
+
+  assert.match((await t('list_extensions')).text, /has a brief: extension_brief/)
+  assert.match((await t('today')).text, new RegExp(`In extensions:\\n- Lab: 1 open, 1 due within a week; next RP-01 EX1 "Sweep layers" in 2d \\(extension_brief name: '${pkg}'\\)`))
+  const b = (await t('extension_brief', { name: pkg })).text
+  assert.match(b, /Open experiments \(soonest due first\):\n- RP-01 EX1 Sweep layers: running, due/)
+  assert.match(b, /hypothesis: rises late/)
+  assert.match(b, /… 1 closed with nothing recorded \(all: true shows them\)/)
+  assert.match((await t('extension_brief', { name: pkg, all: true })).text, /EX2 Old run \(done\)/)
+  assert.match((await t('extension_brief', { name: pkg, item: 'EX1' })).text, /^# RP-01 EX1 Sweep layers\nref lab\.X\/x1/)
+  assert.equal((await t('extension_brief', { name: pkg, item: 'EX9' })).isError, true)
+
+  const ch = await t('change_extension_data', { name: pkg, changes: [
+    { op: 'append', ref: 'EX1', field: 'log', text: 'Ran layers 1-16' },
+    { op: 'append', ref: 'RP-01 EX1', field: 'log', text: 'Ran layers 17-32' },
+    { op: 'update', ref: 'EX1', fields: { status: 'analysing' } },
+  ] })
+  assert.equal(ch.isError, undefined, ch.text)
+  const x1 = (await ivy('GET', '/api/state')).body.state.entities.find((r) => r.id === 'x1')
+  assert.deepEqual(x1.log.map((e) => e.text), ['Ran layers 17-32', 'Ran layers 1-16'], 'newest first')
+  assert.equal(x1.status, 'analysing')
+  assert.match((await t('extension_brief', { name: pkg, item: 'EX1' })).text, /Log \(newest first\):\n- \S+ \S+ Ran layers 17-32/)
+  assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'append', ref: 'EX1', field: 'title', text: 'x' }] })).isError, true, "a field that isn't a list")
+})
+
 test('workshop drafts are checked on the server when no workshop is open', async () => {
   const fay = client()
   await fay('POST', '/api/auth/signup', { email: 'static-fay@x.test', password: 'pw-static-1234' }, OWN_IP)

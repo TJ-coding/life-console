@@ -39,7 +39,8 @@ export function makeModel(lc) {
   const nextOrder = (rows) => Math.max(0, ...rows.map((r) => r.order ?? 0)) + 1
 
   const m = {
-    projects: () => d.list(T.project).sort((a, b) => Object.keys(STAGES).indexOf(a.stage) - Object.keys(STAGES).indexOf(b.stage) || byOrder(a, b)),
+    // by order only, so a project's number (RP-01) never changes: the MCP brief numbers them the same way
+    projects: () => d.list(T.project).sort(byOrder),
     get: (ref) => (ref ? d.get(ref) : null),
     questions: (projectRef) => childrenOf(T.question, projectRef),
     experiments: (questionRef) => childrenOf(T.experiment, questionRef),
