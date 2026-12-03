@@ -783,7 +783,7 @@ test("an extension's links, notes for agents and files over MCP", async () => {
   assert.match((await t('add_extension_file', { name: pkg, file_name: 'acc.csv', text: 'a,b\n1,2\n' })).text, /text\/csv/)
   const listed = (await t('extension_files', { name: pkg })).text
   assert.match(listed, /^2 files/)
-  assert.match(listed, /fig\.png \(image\/png, 8 bytes, sha256 [0-9a-f]{12}…\)/)
+  assert.match(listed, /fig\.png \(image\/png, 8 bytes, sha256 [0-9a-f]{12}…, NOT USED by any record\)/)
   assert.equal((await t('add_extension_file', { name: 'someone/else', file_name: 'x.txt', text: 'x' })).isError, true)
   await confirm(hal, 'do=claude-planner-off')
   assert.equal((await t('extension_files', { name: pkg })).isError, true, 'files need planner access too')
@@ -814,7 +814,7 @@ test("an extension's brief over MCP: labels, today's line, labels as refs, appen
   assert.match(b, /Open experiments \(soonest due first\):\n- RP-01 EX1 Sweep layers: running, due/)
   assert.match(b, /hypothesis: rises late/)
   assert.match(b, /… 1 closed with nothing recorded \(all: true shows them\)/)
-  assert.match((await t('extension_brief', { name: pkg, all: true })).text, /EX2 Old run \(done\)/)
+  assert.match((await t('extension_brief', { name: pkg, all: true })).text, /EX2 #\w+ Old run \(done\)/)
   assert.match((await t('extension_brief', { name: pkg, item: 'EX1' })).text, /^# RP-01 EX1 Sweep layers\nref lab\.X\/x1/)
   assert.equal((await t('extension_brief', { name: pkg, item: 'EX9' })).isError, true)
 
@@ -892,8 +892,8 @@ test('Research lab over MCP: local files by upload link, results in one step, re
   assert.equal(img.content[1]?.type, 'image', img.content[0].text)
   assert.equal(img.content[1].mimeType, 'image/png')
   const b = (await t('extension_brief', { name: pkg, item: 'EX1.1' })).text
-  assert.match(b, /- Figure 1 \[Figure 35\.1\]: JS divergence by cutoff \(ref lab\.Evidence\/\w+, file \S+ js_by_cutoff\.png, \d+ bytes, answers RQ1\)\n {4}from \$DATA_DIR\/35_sliding_cutoff\/analysis\/js_by_cutoff\.png @ f373955 by `python analyse\.py`/)
-  assert.match(b, /- Table 1 \[Table 35\.1\]: JS by cutoff/)
+  assert.match(b, /- Figure 1 #\w+ \[Figure 35\.1\]: JS divergence by cutoff \(ref lab\.Evidence\/\w+, file \S+ js_by_cutoff\.png, \d+ bytes, answers RQ1\)\n {4}from \$DATA_DIR\/35_sliding_cutoff\/analysis\/js_by_cutoff\.png @ f373955 by `python analyse\.py`/)
+  assert.match(b, /- Table 1 #\w+ \[Table 35\.1\]: JS by cutoff/)
 
   // creating returns labels; rows as Markdown; a backdated log entry
   const made = await t('change_extension_data', { name: pkg, changes: [
@@ -910,12 +910,57 @@ test('Research lab over MCP: local files by upload link, results in one step, re
     { op: 'append', ref: 'EX1.1', field: 'log', text: 'Ran it for real' },
   ] })
   assert.equal(made.isError, undefined, made.text)
-  assert.match(made.text, /Labels: \$q lab\.Question\/\w+ = RP-01 RQ2, \$s lab\.Question\/\w+ = RP-01 RQ1\.1, \$x lab\.Experiment\/\w+ = RP-01 EX1\.1\.1, \$e lab\.Evidence\/\w+ = RP-01 EX1\.1 Table 2/)
+  assert.match(made.text, /Labels: \$q lab\.Question\/\w+ = RP-01 RQ2 #\w+, \$s lab\.Question\/\w+ = RP-01 RQ1a #\w+, \$x lab\.Experiment\/\w+ = RP-01 EX1a\.1 #\w+, \$e lab\.Evidence\/\w+ = RP-01 EX1\.1 Table 2 #\w+/)
   d = await doc()
   assert.deepEqual(d.entities.find((r) => r.title === 'MD').rows, [['a', 'b'], ['1', '2']])
   assert.deepEqual(d.entities.find((r) => r.id === 'x1').log.map((e) => [e.text, e.at.slice(0, 10)]).slice(1), [['Ran the pilot', '2026-11-20']])
   assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'append', ref: 'EX1.1', field: 'log', text: 'x', at: '2099-01-01' }] })).isError, true, 'not in the future')
-  assert.match((await t('extension_brief', { name: pkg })).text, /- RP-01 EX1\.1\.1 Multilingual sweep: waiting, no due date\n {4}under .*RQ1\.1 Short contexts\? \(also for RQ2\)\n {4}waiting on: slurm 812345/)
+  assert.match((await t('extension_brief', { name: pkg })).text, /- RP-01 EX1a\.1 Multilingual sweep: waiting, no due date\n {4}under .*RQ1a Short contexts\? \(also for RQ2\)\n {4}waiting on: slurm 812345/)
+
+  // labels follow the order; #ids don't. A label that moved since the agent was shown it is refused.
+  const shown = (await t('extension_brief', { name: pkg })).text
+  const sweepId = /\n {4}EX1\.1 (#\w+) Sliding cutoff/.exec(shown)[1]
+  const cur = await jo('GET', '/api/state')
+  const moved = structuredClone(cur.body.state)
+  moved.entities.push(E('x0', 'Experiment', { title: 'Pilot', status: 'done', order: 0 })) // the person adds one first, on the page
+  moved.relations.push({ id: 'r9', s: 'lab.Experiment/x0', p: 'partOf', o: 'lab.Question/q1', by: pkg })
+  assert.equal((await jo('PUT', '/api/state', { state: moved, baseVersion: cur.body.version })).status, 200)
+  const stale = await t('change_extension_data', { name: pkg, changes: [{ op: 'append', ref: 'EX1.1', field: 'log', text: 'meant for the sweep' }] })
+  assert.equal(stale.isError, true)
+  assert.match(stale.text, /EX1\.1 has been renumbered since you were shown it: what you knew as EX1\.1, "Sliding cutoff" \(#\w+\), is now RP-01 EX1\.2, and EX1\.1 is now "Pilot"/)
+  assert.equal((await doc()).entities.find((r) => r.id === 'x0').log, undefined, 'nothing was changed')
+  const byId = await t('change_extension_data', { name: pkg, changes: [{ op: 'append', ref: sweepId, field: 'log', text: 'On 12-02: ran the sweep', at: '2026-12-02' }] })
+  assert.equal(byId.isError, undefined, byId.text)
+  // a change that moves labels says so, and from then on the new label works
+  const ord = await t('change_extension_data', { name: pkg, changes: [{ op: 'update', ref: '#x0', fields: { order: 5 } }] })
+  assert.match(ord.text, /Renumbered by this change: .*RP-01 EX1\.1 → RP-01 EX1\.2 \(#x0 Pilot\)/)
+  assert.match(ord.text, /RP-01 EX1\.2 → RP-01 EX1\.1 \(#x1 Sliding cutoff\)/)
+  assert.match(ord.text, /RP-01 EX1\.2 Figure 1 → RP-01 EX1\.1 Figure 1/, 'results move with their experiment')
+  assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'append', ref: 'EX1.1', field: 'log', text: 'the sweep again' }] })).isError, undefined, 'the label it was told works')
+  // fix a log entry's date by its id
+  const item = (await t('extension_brief', { name: pkg, item: sweepId })).text
+  assert.match(item, /\(#\w+, never changes\)/)
+  const entry = /- \S+ \S+ Ran it for real \[(\w+)\]/.exec(item)[1]
+  const fixed = await t('change_extension_data', { name: pkg, changes: [{ op: 'edit_entry', ref: 'EX1.1', field: 'log', id: entry, at: '2026-11-01' }] })
+  assert.equal(fixed.isError, undefined, fixed.text)
+  const log = (await doc()).entities.find((r) => r.id === 'x1').log
+  assert.deepEqual(log.map((e) => [e.text, e.at.slice(0, 10)]).at(-1), ['Ran it for real', '2026-11-01'], 'resorted: now the oldest')
+  assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'edit_entry', ref: 'EX1.1', field: 'log', id: 'nope', at: '2026-11-01' }] })).isError, true)
+  // the person's call, not a fault: answered, its experiment has an outcome, no result linked
+  await t('change_extension_data', { name: pkg, changes: [{ op: 'update', ref: 'RQ2', fields: { status: 'answered' } }, { op: 'update', ref: 'EX1a.1', fields: { outcome: 'supports' } }] })
+  const conf = (await t('extension_brief', { name: pkg })).text
+  assert.match(conf, /To confirm with the person[^\n]*\n- RP-01 RQ2 Across languages\?: marked answered; ask which of its results answers it, then link it \(answers\) \(EX1a\.1 supports\)/)
+  assert.doesNotMatch(conf, /RQ2 Across languages\?: marked answered, but no result backs it/)
+  // deleting a result deletes its file; an unused file is listed and can go
+  const fig = (await doc()).entities.find((r) => r.type === 'lab.Evidence' && r.name === 'js_by_cutoff.png')
+  const del = await t('change_extension_data', { name: pkg, changes: [{ op: 'delete', ref: 'EX1.1 Figure 1' }] })
+  assert.match(del.text, new RegExp(`Deleted its file js_by_cutoff\\.png \\(${fig.fileId}\\) too`))
+  assert.equal((await jo('GET', `/api/files/${fig.fileId}`)).status, 404)
+  const spare = /as file (\S+)\./.exec((await t('add_extension_file', { name: pkg, file_name: 'spare.csv', text: 'a\n1\n' })).text)[1]
+  assert.match((await t('extension_files', { name: pkg })).text, new RegExp(`${spare} spare\\.csv .*NOT USED by any record`))
+  const fileOfTable = (await t('add_result', { name: pkg, under: 'EX1.1', file: spare, kind: 'data' }))
+  assert.match(fileOfTable.text, /Recorded as RP-01 EX1\.1 Data 1/, 'a data file is numbered as data, not as a table')
+  assert.match((await t('remove_extension_file', { name: pkg, file: spare })).text, /uses .*delete that record/)
 
   // a plan in full, with what serves it
   await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RP-01', link: 'serves', to: 'core.Plan/SP-01' }] })

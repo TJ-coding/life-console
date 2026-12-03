@@ -74,7 +74,9 @@ const fieldsOf = (f) => {
  * record by its usual id: core.Todo/T-12, core.Deadline/D-3, core.Plan/SP-01). A create may say `as: 'q1'`; later
  * changes in the same call refer to it as `$q1`. { op: 'append', ref, field, text, at? } adds a dated entry
  * ({ id, at, text }) to a list field (a log), kept newest first: `at` (YYYY-MM-DD or an ISO time, not in the
- * future) backdates it. `resolve` turns brief labels (EX1.2) into refs. `created`, if given, collects
+ * future) backdates it. { op: 'edit_entry', ref, field, id, at?, text? } fixes one entry's time or text (its id as
+ * extension_brief shows it), { op: 'delete_entry', ref, field, id } takes it out. `resolve` turns brief labels (EX1.2)
+ * and short ids (#k3f9) into refs. `created`, if given, collects
  * { ref, as } for each record made.
  */
 export function changeData(state, { pkg, changes, resolve = (r) => r, created = [] }, now = new Date().toISOString()) {
@@ -152,7 +154,29 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
       if (at !== now) list.sort((a, b) => String(b?.at ?? '').localeCompare(String(a?.at ?? '')))
       rec[field] = list.slice(0, 300)
       rec.updatedAt = now
-      lines.push(`Appended to ${rec.type}/${rec.id} ${field}${at !== now ? ` (at ${at})` : ''}: ${text.slice(0, 80)}`)
+      lines.push(`Appended to ${rec.type}/${rec.id} ${field}${at !== now ? ` (at ${at})` : ''} [${list.find((e) => e.text === text && e.at === at)?.id ?? ''}]: ${text.slice(0, 80)}`)
+    } else if (op === 'edit_entry' || op === 'delete_entry') {
+      const i = find(c.ref)
+      const field = String(c.field ?? '')
+      const rec = work[i]
+      if (!Array.isArray(rec[field])) throw bad(`${c.ref} has no list ${c.field || '(give field, e.g. log)'}`)
+      const k = rec[field].findIndex((e) => e && String(e.id) === String(c.id ?? ''))
+      if (k < 0) throw bad(`${c.ref}'s ${field} has no entry ${c.id ?? '(give id)'}: extension_brief with item shows each entry's [id]`)
+      const list = rec[field].slice()
+      if (op === 'delete_entry') {
+        list.splice(k, 1)
+        lines.push(`Took entry ${c.id} out of ${rec.type}/${rec.id} ${field}`)
+      } else {
+        const e = { ...list[k] }
+        if (c.text != null) { const tx = String(c.text).trim().slice(0, 2000); if (!tx) throw bad('text: give the new text, or leave it out'); e.text = tx }
+        if (c.at != null && c.at !== '') e.at = whenOf(c.at, now)
+        if (c.text == null && (c.at == null || c.at === '')) throw bad('edit_entry: give at (YYYY-MM-DD or an ISO time) or text')
+        list[k] = e
+        list.sort((a, b) => String(b?.at ?? '').localeCompare(String(a?.at ?? '')))
+        lines.push(`Changed entry ${c.id} of ${rec.type}/${rec.id} ${field}: ${String(e.at).slice(0, 16)} ${String(e.text).slice(0, 80)}`)
+      }
+      rec[field] = list
+      rec.updatedAt = now
     } else if (op === 'link' || op === 'unlink') {
       if (!LINKS[c.link]) throw bad(`link must be one of ${Object.keys(LINKS).join(', ')}, got ${c.link}`)
       const a = end(c.from), b = end(c.to)
@@ -166,7 +190,7 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
         for (let i = relations.length - 1; i >= 0; i--) if (same(relations[i]) && relations[i].by === pkg) relations.splice(i, 1)
         lines.push(relations.length < before ? `Unlinked ${deref(c.from)} ${c.link} ${deref(c.to)}` : `No such link made by ${pkg}: ${deref(c.from)} ${c.link} ${deref(c.to)}`)
       }
-    } else throw bad(`op must be create, update, delete, append, link or unlink, got ${op}`)
+    } else throw bad(`op must be create, update, delete, append, edit_entry, delete_entry, link or unlink, got ${op}`)
   }
   // deleted records' links go with them, as lc.data.delete does
   const gone = new Set((state.entities ?? []).filter((r) => mine(ns)(r) && !work.some((w) => w.id === r.id && w.type === r.type)).map((r) => `${r.type}/${r.id}`))

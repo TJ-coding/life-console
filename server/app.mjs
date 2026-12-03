@@ -29,6 +29,8 @@ import { createPods, podClient } from './pod.mjs'
 import { createFederation } from './federation.mjs'
 import { createFiles, UPLOAD_BODY_MAX, FILE_LIMITS } from './files.mjs'
 import { addResult } from './ext-results.mjs'
+import { treeOf } from './mcp-brief.mjs'
+import { seenOf, rememberRefs } from './label-memory.mjs'
 import { settingsOf } from './schedule.mjs'
 import { EDITION_LANDINGS } from '../editions/index.js'
 
@@ -175,7 +177,13 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
     const inst = (await registry.installed(user.id)).find((p) => p.pkg === pkg)
     if (!inst) throw httpError(403, `${pkg} isn't installed`)
     let out
-    const r = await planner.save(user.id, { device: 'Claude', reason: 'claude', mutate: (state) => { out = addResult(state, { pkg, cfg: inst.brief, spec, file }) } })
+    const r = await planner.save(user.id, {
+      device: 'Claude', reason: 'claude',
+      mutate: (state) => {
+        out = addResult(state, { pkg, cfg: inst.brief, spec, file, seen: seenOf(user.id, pkg) })
+        rememberRefs(user.id, pkg, treeOf(state, inst.brief), [out.ref]) // the label it was told
+      },
+    })
     if (r.notFound) throw httpError(409, 'Their planner is empty: they need to open Life Console once first.')
     if (!out.reused) mirrorSoon(user, req)
     return out

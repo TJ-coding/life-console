@@ -6,14 +6,22 @@
 //             prefix (labels: the root RP-01, deeper levels prefix + their indices below the root, RQ1, EX1.2, as the
 //             page numbers them, by `order` then creation), status / closed (what counts as done), due, log, fields
 //             (field → the name the person knows it by), nest (1: a record may also sit under one of its own type,
-//             one level deep, e.g. RQ1.1 under RQ1; the level below may hang under either), also (a link, e.g.
+//             one level deep, lettered: RQ1a under RQ1, and what hangs under it EX1a.1, so EX1.1 is plainly RQ1's
+//             own; the level below may hang under either), also (a link, e.g.
 //             'serves', from a record to more parents of the level above it: an experiment for RQ1 and RQ4).
 //   results   records that hang under a level (partOf), e.g. figures and tables: caption, kind (numbered per parent
 //             as "Figure 1", "Table 1"), rows (a table kept in the record), file, answers (the link that says a
 //             result answers something), and the fields that hold the person's own label, the file's name, type,
 //             size and sha256, and where it came from (source, commit, command).
 //   flags     records worth a warning: `when` its fields match, and it has no `without.link` from `without.from`,
-//             or (openKids) one of its own type under it is still open.
+//             or (openKids) one of its own type under it is still open. `ask` ({ kidsWith, say }): when something
+//             under it has `kidsWith` filled in (an experiment with an outcome), it's a question for the person, not
+//             a fault: listed under "To confirm with the person" with that wording.
+//
+// Labels follow the order, so they change when items are reordered, moved or deleted. Every record also has a short
+// id ('#k3f9', the shortest unique start of its id, at least 4 characters) that never changes. resolve takes either;
+// given `seen` (what the caller was last shown: label → ref), it refuses a label that has moved to another record
+// since, rather than act on the wrong one.
 //
 // Pure functions: the planner document in, text out. Labels also work as refs in change_extension_data (resolve).
 import { localDate } from './schedule.mjs'
@@ -24,6 +32,8 @@ const byOrder = (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || Str
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
 const pad = (n) => String(n).padStart(2, '0')
 const isStr = (v) => typeof v === 'string' && v.length > 0 && v.length <= 60
+/** 0 → a, 25 → z, 26 → aa: a nested record's letter (RQ1a). */
+const letter = (k) => { let s = ''; for (let n = k + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(97 + ((n - 1) % 26)) + s; return s }
 
 /** A level's fields as [field, name] pairs, in order: stored as pairs, or (briefs cleaned before) as an object. */
 const pairs = (f) => (Array.isArray(f) ? f.filter((p) => Array.isArray(p) && p.length === 2) : Object.entries(f && typeof f === 'object' ? f : {}))
@@ -53,6 +63,7 @@ export function cleanBrief(b) {
     type: f.type, say: f.say.slice(0, 120), when: fields(f.when),
     ...(isStr(f.without?.link) && isStr(f.without?.from) ? { without: { link: f.without.link, from: f.without.from } } : {}),
     ...(f.openKids === true ? { openKids: true } : {}),
+    ...(isStr(f.ask?.kidsWith) && typeof f.ask?.say === 'string' && f.ask.say.trim() ? { ask: { kidsWith: f.ask.kidsWith, say: f.ask.say.slice(0, 160) } } : {}),
   }))
   const out = { ...(isStr(b.title) ? { title: b.title } : {}), levels, ...(results ? { results } : {}), flags }
   return JSON.stringify(out).length <= MAX_CONFIG ? out : null
@@ -84,7 +95,7 @@ export function treeOf(state, cfg) {
     register(label, node.full, node.ref)
     const top = level === 0 ? node : root
     const sub = level > 0 && depth < (lv.nest ?? 0)
-      ? ents.filter((x) => x.type === lv.type && parentOf.get(refOf(x)) === node.ref).sort(byOrder).map((x, k) => make(x, level, [...p, k + 1], k, top, node.ref, depth + 1))
+      ? ents.filter((x) => x.type === lv.type && parentOf.get(refOf(x)) === node.ref).sort(byOrder).map((x, k) => make(x, level, [...p.slice(0, -1), `${p[p.length - 1]}${letter(k)}`], k, top, node.ref, depth + 1))
       : []
     node.kids = [...sub, ...walk(level + 1, node.ref, p, top)]
     return node
@@ -122,15 +133,62 @@ export function treeOf(state, cfg) {
     }
     for (const [label, c] of count) if (c === 1 && !byLabel.has(label)) byLabel.set(label, byLabel.get(`${label}#1`))
   }
-  return { roots, nodes, byLabel, results, rels, also }
+  // short ids that never change: '#k3f9', the shortest unique start (≥ 4) of each record's id among these records
+  const short = new Map() // ref → '#k3f9'
+  const ids = [...nodes.values(), ...[...results.values()].flat()].map((x) => [x.ref, String(x.r.id)])
+  for (const [ref, id] of ids) {
+    let n = Math.min(4, id.length)
+    while (n < id.length && ids.some(([r2, id2]) => r2 !== ref && id2.startsWith(id.slice(0, n)))) n++
+    short.set(ref, `#${id.slice(0, n)}`)
+    byLabel.set(`#${id.slice(0, n)}`, ref)
+  }
+  return { roots, nodes, byLabel, results, rels, also, short }
 }
 
-/** A label ('EX1.2', 'RP-02 EX1.2') to its `type/id`; anything that already looks like a ref passes through. */
-export function resolve(state, cfg, ref) {
+/** Every label the tree gives (full and short, not the '#' ids) → ref: what a caller is shown, to remember. */
+export function labelsOf(t, refs = null) {
+  const want = refs ? new Set(refs) : null
+  return [...t.byLabel].filter(([k, ref]) => !k.includes('#') && (!want || want.has(ref)))
+}
+
+/** Records whose label changed between two trees of the same document: [{ ref, from, to, title }] (to '' if gone). */
+export function renumbered(before, after) {
+  const out = []
+  const all = (t) => [...[...t.nodes.values()].map((n) => [n.ref, n.full, n.r]), ...[...t.results.values()].flat().map((x) => [x.ref, `${t.nodes.get(x.parent)?.full ?? ''} ${x.what}`.trim(), x.r])]
+  const now = new Map(all(after).map(([ref, full]) => [ref, full]))
+  for (const [ref, full, r] of all(before)) {
+    const to = now.get(ref) ?? ''
+    if (to && to !== full) out.push({ ref, from: full, to, title: r.title ?? r.name ?? '' })
+  }
+  return out
+}
+
+/**
+ * A label ('EX1.2', 'RP-02 EX1.2') or short id ('#k3f9') to its `type/id`; anything that already looks like a ref
+ * passes through. seen: label → ref as the caller was last shown them; a label that now names another record is
+ * refused, saying where both went.
+ */
+export function resolve(state, cfg, ref, { seen = null } = {}) {
   const s = String(ref ?? '').trim()
   if (!cfg || /^[a-z0-9-]+\.[A-Za-z0-9_]+\/~?[A-Za-z0-9_-]+$/.test(s) || s.startsWith('$')) return s
   const t = treeOf(state, cfg)
-  const hit = t.byLabel.get(s.replace(/\s+/g, ' '))
+  const key = s.replace(/\s+/g, ' ')
+  if (key.startsWith('#')) {
+    const hit = t.byLabel.get(key) ?? (() => {
+      const ms = [...t.short.keys()].filter((r) => r.split('/')[1].startsWith(key.slice(1)))
+      if (ms.length > 1) throw bad(`${key} fits more than one record: give more of its id`)
+      return ms[0]
+    })()
+    if (!hit) throw bad(`There's no ${key}: extension_brief shows each item's #id.`)
+    return hit
+  }
+  const hit = t.byLabel.get(key)
+  const was = seen?.get(key)
+  if (was && was !== hit) {
+    const name = (r) => { const n = t.nodes.get(r); const x = n ? null : [...t.results.values()].flat().find((y) => y.ref === r); return n ? `"${clip(n.r.title, 60)}" (${t.short.get(r)})` : x ? `"${clip(x.r.title ?? x.r.name, 60)}" (${t.short.get(r)})` : '' }
+    const now = labelOf(state, cfg, was, t)
+    throw bad(`${key} has been renumbered since you were shown it: ${now ? `what you knew as ${key}, ${name(was)}, is now ${now}` : `what you knew as ${key} was deleted`}${hit ? `, and ${key} is now ${name(hit)}` : ''}. Nothing was changed. Use the current label or the #id (it never changes); extension_brief shows them.`)
+  }
   if (hit) return hit
   const many = [...t.nodes.values()].filter((n) => n.label === s).map((n) => n.full)
   if (many.length > 1) throw bad(`${s} is in more than one project: say which, e.g. '${many[0]}' (${many.join(', ')})`)
@@ -150,12 +208,12 @@ const daysTo = (date, today) => Math.round((Date.parse(`${String(date).slice(0, 
 const rel = (n) => (n < 0 ? `${-n}d late` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n}d`)
 
 /** The brief: what's open and due, warnings, the tree; or one item in full (`item`: a label or ref). */
-export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now() } = {}) {
+export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now(), seen = null } = {}) {
   if (!cfg?.levels?.length) return `${pkg} has no brief: extension_data shows its records.`
   const today = localDate(ms, tzOf(state))
   const t = treeOf(state, cfg)
   if (!t.roots.length) return `${cfg.title ?? pkg}: nothing yet. ${cfg.levels.map((l) => l.type).join(' → ')} records go here (extension_data has the notes on how to add them).`
-  if (item) return detail(state, cfg, t, resolve(state, cfg, item), today)
+  if (item) return detail(state, cfg, t, resolve(state, cfg, item, { seen }), today)
   const isClosed = (n) => n.lv.status && (n.lv.closed ?? []).includes(n.r[n.lv.status])
   const dueOf = (n) => (n.lv.due && n.r[n.lv.due] ? String(n.r[n.lv.due]).slice(0, 10) : '')
   const res = (n) => t.results.get(n.ref) ?? []
@@ -182,18 +240,26 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
     lines.push('')
   }
 
-  // warnings
+  // warnings, and what to ask the person
   const warn = []
+  const confirm = []
+  const under = (n) => [...n.kids, ...(t.also.get(n.ref) ?? [])].flatMap((k) => [k, ...under(k)])
   for (const f of cfg.flags ?? []) {
     for (const n of t.nodes.values()) {
       if (n.r.type !== f.type) continue
       if (!Object.entries(f.when ?? {}).every(([k, v]) => String(n.r[k] ?? '') === v)) continue
       if (f.without && t.rels.some((l) => l.o === n.ref && l.p === f.without.link && l.s.startsWith(`${f.without.from}/`))) continue
       if (f.openKids && !n.kids.some((k) => k.r.type === n.r.type && !isClosed(k))) continue
+      if (f.ask && under(n).some((k) => k.r[f.ask.kidsWith] !== undefined && k.r[f.ask.kidsWith] !== '')) {
+        const which = under(n).filter((k) => k.r[f.ask.kidsWith]).map((k) => `${k.label} ${k.r[f.ask.kidsWith]}`)
+        confirm.push(`- ${n.full} ${clip(n.r.title, 90)}: ${f.ask.say} (${[...new Set(which)].join(', ')})`)
+        continue
+      }
       warn.push(`- ${n.full} ${clip(n.r.title, 90)}: ${f.say}`)
     }
   }
   if (warn.length) lines.push('Needs attention:', ...warn, '')
+  if (confirm.length) lines.push('To confirm with the person (not a fault; only they can say):', ...confirm, '')
 
   // the tree (closed items folded unless all)
   lines.push('All:')
@@ -206,7 +272,7 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
     if (rs.length) bits.push(rs.map((x) => `${x.what}${x.r[cfg.results.caption] ? ` "${clip(x.r[cfg.results.caption], 50)}"` : ''}`).join(', '))
     if (n.also?.length) bits.push(`also for ${n.also.map((o) => t.nodes.get(o).label).join(', ')}`)
     if (n.level === 0 && pairs(n.lv.fields).some(([k]) => k === 'aim') && n.r.aim) bits.push(`aim: ${clip(n.r.aim, 120)}`)
-    lines.push(`${ind}${n.label} ${clip(n.r.title, 100)}${bits.filter(Boolean).length ? ` (${bits.filter(Boolean).join('; ')})` : ''}`)
+    lines.push(`${ind}${n.label} ${t.short.get(n.ref)} ${clip(n.r.title, 100)}${bits.filter(Boolean).length ? ` (${bits.filter(Boolean).join('; ')})` : ''}`)
     // closed items stay when they found something (context for what to do next); the rest fold away
     const kids = n.kids.filter((k) => all || k.level !== leafLevel || !isClosed(k) || k.kids.length || k.r.outcome || k.r.results || res(k).length)
     for (const k of kids) draw(k, depth + 1)
@@ -217,7 +283,8 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
   }
   for (const r of t.roots) draw(r, 0)
   lines.push('', `One item in full (plan, log, results, linked tasks): extension_brief with item, e.g. '${[...t.nodes.values()].find((n) => n.level === leafLevel)?.full ?? t.roots[0].label}'.`,
-    'Labels work as refs in change_extension_data (e.g. { op: \'append\', ref: \'EX1.2\', field: \'log\', text: \'…\' }).')
+    'Labels work as refs in change_extension_data (e.g. { op: \'append\', ref: \'EX1.2\', field: \'log\', text: \'…\' }). They follow the order and change when',
+    'items move; the #id after each label never changes: use it in notes you keep (e.g. \'#k3f9\', in place of a label anywhere).')
   return lines.join('\n')
 }
 
@@ -235,7 +302,7 @@ function detail(state, cfg, t, ref, today) {
     if (r) return resultLines(state, cfg, t, r, true).join('\n')
     throw bad(`There's no ${ref}: the brief lists the labels.`)
   }
-  const lines = [`# ${n.full} ${n.r.title}`, `ref ${n.ref}`]
+  const lines = [`# ${n.full} ${n.r.title}`, `ref ${n.ref} (${t.short.get(n.ref)}, never changes)`]
   for (const a of ancestry(t, n).slice(0, -1)) {
     const extra = pairs(a.lv.fields).filter(([k]) => a.r[k]).slice(0, 3).map(([k, name]) => `${name}: ${clip(a.r[k], 200)}`)
     lines.push(`in ${a.label} ${a.r.title}${extra.length ? ` (${extra.join('; ')})` : ''}`)
@@ -255,7 +322,7 @@ function detail(state, cfg, t, ref, today) {
     for (const k of [...n.kids, ...fromOthers]) {
       const st = k.lv.status ? k.r[k.lv.status] : ''
       const sum = [st, k.r.outcome ? `outcome ${k.r.outcome}` : '', k.r.results ? `found: ${clip(k.r.results, 160)}` : '', (t.results.get(k.ref) ?? []).map((x) => x.what).join(', ')].filter(Boolean).join('; ')
-      lines.push(`- ${k.label} ${clip(k.r.title, 100)}${sum ? ` (${sum})` : ''}${k.parent !== n.ref ? ` [from ${t.nodes.get(k.parent)?.label}, also for this]` : ''}`)
+      lines.push(`- ${k.label} ${t.short.get(k.ref)} ${clip(k.r.title, 100)}${sum ? ` (${sum})` : ''}${k.parent !== n.ref ? ` [from ${t.nodes.get(k.parent)?.label}, also for this]` : ''}`)
     }
   }
   // what the sibling items found (context for planning the next one)
@@ -267,7 +334,8 @@ function detail(state, cfg, t, ref, today) {
   const todos = (state.todos ?? []).filter((x) => x.uid && t.rels.some((l) => l.p === 'serves' && l.o === n.ref && l.s === `core.Todo/~${x.uid}`))
   if (todos.length) { lines.push('', 'Tasks for it:'); for (const x of todos) lines.push(`- ${x.id} ${x.title}${x.done ? ' (done)' : x.scheduled?.date ? ` (on ${x.scheduled.date})` : ''}`) }
   const log = n.lv.log && Array.isArray(n.r[n.lv.log]) ? n.r[n.lv.log] : []
-  if (log.length) { lines.push('', `Log (newest first${log.length > 15 ? `, 15 of ${log.length}` : ''}):`); for (const e of log.slice(0, 15)) lines.push(`- ${String(e.at ?? '').slice(0, 16).replace('T', ' ')} ${e.text}`) }
+  if (log.length) { lines.push('', `Log (newest first${log.length > 15 ? `, 15 of ${log.length}` : ''}):`); for (const e of log.slice(0, 15)) lines.push(`- ${String(e.at ?? '').slice(0, 16).replace('T', ' ')} ${e.text}${e.id ? ` [${e.id}]` : ''}`) }
+  if (log.length) lines.push(`(to fix an entry: { op: 'edit_entry', ref: '${t.short.get(n.ref)}', field: '${n.lv.log}', id: '<the [id]>', at: 'YYYY-MM-DD', text?: '…' }, or delete_entry)`)
   return lines.join('\n')
 }
 
@@ -280,7 +348,7 @@ function resultLines(state, cfg, t, x, full) {
   // a label the page made from the caption says nothing new; one given by hand ('Table 35.1') is shown as given
   const auto = (v) => String(v ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48)
   const own = f('label') && f('label') !== auto(f('caption')) && f('label') !== auto(f('name')?.replace(/\.[^.]+$/, '')) ? f('label') : ''
-  const head = `- ${x.what}${own ? ` [${own}]` : ''}${f('caption') ? `: ${f('caption')}` : ''} (ref ${x.ref}${fileBits ? `, ${fileBits}` : ''}${answers.length ? `, answers ${answers.join(', ')}` : ''})`
+  const head = `- ${x.what} ${t.short.get(x.ref)}${own ? ` [${own}]` : ''}${f('caption') ? `: ${f('caption')}` : ''} (ref ${x.ref}${fileBits ? `, ${fileBits}` : ''}${answers.length ? `, answers ${answers.join(', ')}` : ''})`
   const out = [head]
   const from = [f('source'), f('commit') ? `@ ${f('commit')}` : '', f('command') ? `by \`${clip(f('command'), full ? 400 : 120)}\`` : ''].filter(Boolean).join(' ')
   if (from) out.push(`    from ${from}`)

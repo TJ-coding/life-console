@@ -138,20 +138,23 @@ brief: {
   title: 'Research lab',
   levels: [                       // a tree held by partOf links, root first; numbered by `order`, then creation
     { type: 'lab.Project', prefix: 'RP', fields: { aim: 'aim' } },          // RP-01
-    { type: 'lab.Question', prefix: 'RQ', status: 'status', closed: ['answered', 'dropped'], nest: 1, fields: {} },  // RQ1, RQ1.1
+    { type: 'lab.Question', prefix: 'RQ', status: 'status', closed: ['answered', 'dropped'], nest: 1, fields: {} },  // RQ1, RQ1a
     { type: 'lab.Experiment', prefix: 'EX', title: 'experiments', status: 'status', closed: ['done', 'abandoned'],
-      due: 'due', log: 'log', also: 'serves', fields: { hypothesis: 'hypothesis', dv: 'measures' } },  // EX1.2, EX1.1.2
+      due: 'due', log: 'log', also: 'serves', fields: { hypothesis: 'hypothesis', dv: 'measures' } },  // EX1.2, EX1a.2
   ],
-  results: { type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table'], rows: 'rows', file: 'fileId', answers: 'supports',
+  results: { type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table', 'data', 'doc'], rows: 'rows', file: 'fileId', answers: 'supports',
     label: 'label', name: 'name', mime: 'mime', size: 'size', sha256: 'sha256', source: 'source', commit: 'commit', command: 'command' },
   flags: [
-    { type: 'lab.Question', when: { status: 'answered' }, without: { link: 'supports', from: 'lab.Evidence' }, say: 'answered, but no result backs it' },
+    { type: 'lab.Question', when: { status: 'answered' }, without: { link: 'supports', from: 'lab.Evidence' }, say: 'answered, but no result backs it',
+      ask: { kidsWith: 'outcome', say: 'answered; ask which result answers it' } },
     { type: 'lab.Question', when: { status: 'answered' }, openKids: true, say: 'answered, but a sub-question is still open' },
   ],
 }
 ```
 
-`fields` maps a field to the name the person knows it by, most important first: the open list shows the first few that are filled in. Number records the way your page does (by `order`), so the labels match. `nest: 1` lets a record sit under one of its own type, one level deep (RQ1.1 under RQ1); the level below may then hang under either, and its labels follow the path (EX1.1.2 is the second experiment of RQ1.1). `also` names a link from a record to more parents of the level above (an experiment that `serves` RQ4 as well as sitting under RQ1): the brief lists it under each. `results` names the fields that hold each part of a result; with them, `add_result` makes a result in one step (the file saved, its id, name, type, size and sha256 filled in, linked under the item), and results get labels of their own (`EX1.2 Figure 1`) that work as refs. A `label` someone typed is shown as given; the brief's Figure/Table numbers are per item, as the page shows them. `openKids` flags a record whose own-type children aren't all closed. `extensions/lab` is the worked example.
+`fields` maps a field to the name the person knows it by, most important first: the open list shows the first few that are filled in. Number records the way your page does (by `order`), so the labels match. `nest: 1` lets a record sit under one of its own type, one level deep, lettered (RQ1a under RQ1); the level below may then hang under either, and its labels follow the path (EX1a.2 is the second experiment of RQ1a, so EX1.2 is plainly RQ1's own). `also` names a link from a record to more parents of the level above (an experiment that `serves` RQ4 as well as sitting under RQ1): the brief lists it under each. `results` names the fields that hold each part of a result; with them, `add_result` makes a result in one step (the file saved, its id, name, type, size and sha256 filled in, linked under the item), and results get labels of their own (`EX1.2 Figure 1`) that work as refs. A `label` someone typed is shown as given; the brief's Figure/Table numbers are per item, as the page shows them. `openKids` flags a record whose own-type children aren't all closed. A flag's `ask` (`{ kidsWith, say }`) turns it from a fault into a question for the person when something under the record has `kidsWith` filled in (an experiment with an outcome): it's listed under "To confirm with the person" in its own words.
+
+Labels follow the order, so they change when items are reordered, moved or deleted. The brief also gives every record a short id (`#k3f9`, the shortest unique start of its id) that never changes and works wherever a label does; agents are told to keep those in their notes. The server remembers which labels it showed an agent (in memory, per person and extension: `server/label-memory.mjs`) and refuses a label that has since moved to another record, saying where both went; a change's reply lists the labels it moved. Deleting a record that was the only one using a file deletes the file (and its thumbnail); `extension_files` marks files no record uses, and `remove_extension_file` deletes one. A list field's entries (a log) can be fixed with `edit_entry` / `delete_entry` by their id. `extensions/lab` is the worked example.
 
 ## Consent declarations
 

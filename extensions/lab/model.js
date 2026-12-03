@@ -135,6 +135,22 @@ export function makeModel(lc) {
       if (at) log.sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
       return m.update(x, { log: log.slice(0, 300) })
     },
+    /** Fix an entry's date (YYYY-MM-DD: kept at its time of day) or text; the log stays newest first. */
+    editLog(x, id, { date, text } = {}) {
+      const log = (x.log ?? []).map((e) => {
+        if (e.id !== id) return e
+        const next = { ...e }
+        if (text !== undefined && String(text).trim()) next.text = String(text).trim().slice(0, 2000)
+        if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          const old = new Date(e.at)
+          const t = Number.isNaN(old.getTime()) ? new Date(`${date}T12:00:00`) : new Date(`${date}T${String(old.getHours()).padStart(2, '0')}:${String(old.getMinutes()).padStart(2, '0')}:00`)
+          if (t.getTime() <= Date.now() + 60000) next.at = t.toISOString()
+        }
+        return next
+      })
+      log.sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
+      return m.update(x, { log })
+    },
     removeLog(x, id) { return m.update(x, { log: (x.log ?? []).filter((e) => e.id !== id) }) },
     /** A next step on the planner: a todo that serves the experiment. */
     addTodo(x, title) {
@@ -247,12 +263,19 @@ export function questionGlance(m, q) {
   const ev = m.supporting(q.ref)
   const subs = m.subQuestions(q.ref)
   const subsDone = subs.filter((s) => s.status === 'answered' || s.status === 'dropped').length
+  // experiments under it (and its sub-questions', and those that also answer it) that have an outcome
+  const under = [...xs, ...subs.flatMap((sq) => m.experiments(sq.ref)), ...(m.alsoExperiments?.(q.ref) ?? [])]
+  const unbacked = q.status === 'answered' && ev.length === 0
+  const outcomes = unbacked && under.some((x) => x.outcome)
   return {
     experiments: xs.length,
     running: xs.filter(isActive).length,
     done: xs.filter((x) => x.status === 'done').length,
     evidence: ev.length,
-    needsEvidence: q.status === 'answered' && ev.length === 0,
+    // answered with nothing to go on: a fault; answered after experiments with outcomes: which result answers it is
+    // the person's call (toConfirm), not a fault
+    needsEvidence: unbacked && !outcomes,
+    toConfirm: outcomes,
     subs: subs.length,
     subsAnswered: subs.filter((s) => s.status === 'answered').length,
     openSubs: q.status === 'answered' && subsDone < subs.length,

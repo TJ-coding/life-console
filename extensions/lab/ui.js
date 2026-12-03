@@ -14,6 +14,10 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const PAGE = '/m/lab'
 const href = (q) => `${PAGE}?${new URLSearchParams(Object.entries(q).filter(([, v]) => v)).toString()}`
 const pad = (n) => String(n).padStart(2, '0')
+/** An ISO time's day where the person is (a log entry's date). */
+const localDay = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? String(iso).slice(0, 10) : todayISO(d) }
+/** 0 → a, 25 → z, 26 → aa (as the agents' brief letters sub-questions). */
+const letter = (k) => { let s = ''; for (let n = k + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(97 + ((n - 1) % 26)) + s; return s }
 const icon = (name, cls = '') => `<span class="lc-icon ${cls}">${name}</span>`
 
 /** "in 3d" / "today" / "2d late", and how urgent it is. */
@@ -207,6 +211,8 @@ export const STYLES = `
 .lab .log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .lab .log li { display: flex; gap: 8px; padding: 4px 0; font-size: 13px; border-top: 1px solid var(--border); }
 .lab .log li:first-child { border-top: 0; }
+.lab .log .logday { padding: 0; font-size: 11px; }
+.lab .log input[type=date] { width: 130px; }
 .lab .side:focus { outline: none; }
 .lab .res { margin: 0; border: 1px solid var(--border); background: var(--surface); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .lab .res.answers { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
@@ -269,14 +275,15 @@ export function mountPage(el, lc, { query = {} } = {}) {
 
   /**
    * RQ and EX numbers, as Strategy numbers PSGs and SIGs (display only: order within the parent), the same as the
-   * agents' brief: RQ1, its sub-questions RQ1.1, RQ1.2; experiments under RQ1 EX1.1, under RQ1.2 EX1.2.1.
+   * agents' brief: RQ1, its sub-questions lettered RQ1a, RQ1b; experiments under RQ1 EX1.1, under RQ1b EX1b.1 (so
+   * EX1.1 is plainly RQ1's own).
    */
   function numbers(p) {
     const n = new Map()
     const exps = (q, path) => m.experiments(q.ref).forEach((x, j) => n.set(x.ref, `EX${path}.${j + 1}`))
     m.questions(p.ref).forEach((q, i) => {
       n.set(q.ref, `RQ${i + 1}`)
-      m.subQuestions(q.ref).forEach((sq, k) => { n.set(sq.ref, `RQ${i + 1}.${k + 1}`); exps(sq, `${i + 1}.${k + 1}`) })
+      m.subQuestions(q.ref).forEach((sq, k) => { n.set(sq.ref, `RQ${i + 1}${letter(k)}`); exps(sq, `${i + 1}${letter(k)}`) })
       exps(q, `${i + 1}`)
     })
     return n
@@ -355,7 +362,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const warn = gl.needsEvidence || gl.openSubs
       return `<div class="node q${sub ? ' subq' : ''} st-${esc(q.status)}${warn ? ' warn' : ''}${ui.sel === q.ref ? ' sel' : ''}${ui.menu === q.ref ? ' menu-open' : ''}" data-sel="${esc(q.ref)}" tabindex="0">
           <div class="r"><span class="mono no">${no.get(q.ref)}</span><span class="nm">${esc(q.title)}</span>${addMenu(q, sub)}</div>
-          <div class="r tiny mono"><span class="${warn ? 'lc-warn' : q.status === 'answered' ? 'lc-ok' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : gl.openSubs ? '! sub-question open' : `${Q_GLYPH[q.status] ?? ''} ${esc(Q_STATUS[q.status] ?? q.status).toLowerCase()}`}</span><span class="spacer"></span>${gl.subs ? `<span class="lc-muted" title="Sub-questions answered">${gl.subsAnswered}/${gl.subs} sub</span>` : ''}${ev.length ? `<span class="lc-muted">${icon('image', 'sm')}${ev.length}</span>` : ''}</div>
+          <div class="r tiny mono"><span class="${warn ? 'lc-warn' : gl.toConfirm ? 'lc-info' : q.status === 'answered' ? 'lc-ok' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : gl.openSubs ? '! sub-question open' : gl.toConfirm ? '? which result answers it' : `${Q_GLYPH[q.status] ?? ''} ${esc(Q_STATUS[q.status] ?? q.status).toLowerCase()}`}</span><span class="spacer"></span>${gl.subs ? `<span class="lc-muted" title="Sub-questions answered">${gl.subsAnswered}/${gl.subs} sub</span>` : ''}${ev.length ? `<span class="lc-muted">${icon('image', 'sm')}${ev.length}</span>` : ''}</div>
         </div>`
     }
     const cols = qs.map((q) => {
@@ -397,6 +404,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const gl = questionGlance(m, q)
       if (gl.needsEvidence) return '<span class="lc-warn">! needs evidence</span>'
       if (gl.openSubs) return '<span class="lc-warn">! sub-question open</span>'
+      if (gl.toConfirm) return '<span class="lc-info">? which result answers it</span>'
       if (q.answer) return `<span class="lc-muted clip" title="${esc(q.answer)}">${esc(q.answer)}</span>`
       return gl.subs ? `<span class="lc-muted mono">${gl.subsAnswered}/${gl.subs} sub answered</span>` : ''
     }
@@ -473,6 +481,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
         <textarea class="ghost title-in" data-field="title" data-ref="${esc(r.ref)}" rows="2" aria-label="Research question">${esc(r.title)}</textarea>
         <div class="seg" role="group" aria-label="Status">${Object.entries(Q_STATUS).map(([k, v]) => `<button class="${r.status === k ? 'on' : ''}" data-act="set" data-k="status" data-v="${k}" data-ref="${esc(r.ref)}">${Q_GLYPH[k]} ${esc(v)}</button>`).join('')}</div>
         ${gl.needsEvidence ? '<div class="lc-warn">Marked answered, but no evidence backs it yet. Pick a figure or table below.</div>' : ''}
+        ${gl.toConfirm ? '<div class="lc-info">Marked answered, and its experiments have outcomes. Which figure or table answers it? Pick it below.</div>' : ''}
         ${gl.openSubs ? '<div class="lc-warn">Marked answered, but a sub-question is still open.</div>' : ''}
         ${parent ? `<div class="tiny lc-muted">Sub-question of <a style="cursor:pointer" data-sel="${esc(parent.ref)}">${esc(no.get(parent.ref))} ${esc(parent.title)}</a></div>` : ''}
         ${grow(r, Q_FIELDS)}
@@ -498,7 +507,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const d = isOpen(x) ? due(x.due) : null
     const showResult = ['running', 'analysing', 'done'].includes(x.status) || x.outcome || x.results || evs.length || ui.draft?.ref === x.ref || ui.reveal.has(`${x.id}:result`)
     const log = x.log ?? []
-    const nums = { figure: 0, table: 0 }
+    const nums = { figure: 0, table: 0, data: 0, doc: 0 }
     return `<section class="lc-panel side drop" tabindex="-1" data-drop="${esc(x.ref)}" data-paste="${esc(x.ref)}">${head('Experiment', d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : '')}<div class="body">
       <textarea class="ghost title-in" data-field="title" data-ref="${esc(x.ref)}" rows="1" aria-label="Experiment name">${esc(x.title)}</textarea>
       <div class="seg" role="group" aria-label="Status">${['planned', 'running', 'waiting', 'analysing', 'done'].map((k) => `<button class="${x.status === k ? 'on' : ''}" data-act="set" data-k="status" data-v="${k}" data-ref="${esc(x.ref)}">${X_GLYPH[k]} ${esc(X_STATUS[k])}</button>`).join('')}</div>
@@ -507,7 +516,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       ${showResult ? `<div class="sec res-sec"><div class="h">Results</div>
         <div class="seg" role="group" aria-label="Outcome">${[['supports', '✓ Supports'], ['refutes', '✗ Refutes'], ['inconclusive', '~ Inconclusive']].map(([k, v]) => `<button class="${x.outcome === k ? 'on' : ''}" data-act="set" data-k="outcome" data-v="${x.outcome === k ? '' : k}" data-ref="${esc(x.ref)}">${v}</button>`).join('')}</div>
         ${grow(x, [{ key: 'results', label: 'What happened', ph: 'Numbers, observations, surprises', area: true }])}
-        ${evs.map((e) => resultItem(e, [q, ...also].filter(Boolean), e.kind === 'figure' || e.kind === 'table' ? ++nums[e.kind] : 0)).join('')}
+        ${evs.map((e) => resultItem(e, [q, ...also].filter(Boolean), e.kind in nums ? ++nums[e.kind] : 0)).join('')}
         ${ui.draft?.ref === x.ref ? tableEditor() : ''}
         <div class="chips">
           <label class="chip-add">+ Figure<input type="file" accept="image/*,application/pdf" multiple data-upload="${esc(x.ref)}" hidden></label>
@@ -518,7 +527,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       </div>` : ''}
       <div class="sec"><div class="h">Log</div>
         <input class="ghost" data-add="log" data-ref="${esc(x.ref)}" placeholder="What did you do? (Enter)" aria-label="Log entry">
-        ${log.length ? `<ul class="log">${log.slice(0, ui.reveal.has(`${x.id}:alllog`) ? 300 : 3).map((e) => `<li><span class="mono tiny lc-muted">${esc(e.at.slice(5, 10).replace('-', '/'))}</span><span style="flex:1">${esc(e.text)}</span><button class="addx" data-act="unlog" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="Remove">×</button></li>`).join('')}</ul>${log.length > 3 && !ui.reveal.has(`${x.id}:alllog`) ? `<button class="addx" data-reveal="alllog" data-ref="${esc(x.ref)}">Show all ${log.length}</button>` : ''}` : ''}
+        ${log.length ? `<ul class="log">${log.slice(0, ui.reveal.has(`${x.id}:alllog`) ? 300 : 3).map((e) => `<li>${ui.logDate === `${x.id}:${e.id}` ? `<input type="date" class="ghost mono tiny" data-logdate="${esc(e.id)}" data-ref="${esc(x.ref)}" value="${esc(localDay(e.at))}" max="${todayISO()}" aria-label="Date of this entry">` : `<button class="addx mono tiny lc-muted logday" data-act="logdate" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="${esc(localDay(e.at))}: click to change the date">${esc(localDay(e.at).slice(5).replace('-', '/'))}</button>`}<span style="flex:1">${esc(e.text)}</span><button class="addx" data-act="unlog" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="Remove">×</button></li>`).join('')}</ul>${log.length > 3 && !ui.reveal.has(`${x.id}:alllog`) ? `<button class="addx" data-reveal="alllog" data-ref="${esc(x.ref)}">Show all ${log.length}</button>` : ''}` : ''}
       </div>
       <div class="sec"><div class="h">Next steps <span class="spacer"></span><span style="text-transform:none;letter-spacing:0">on your todos</span></div>
         ${todos.map((t) => `<div class="tiny" style="${t.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${t.done ? '☑' : '☐'} ${esc(t.title)}</div>`).join('')}
@@ -552,7 +561,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
    */
   function resultItem(e, qs, n) {
     const nos = numbers(project())
-    const what = e.kind === 'figure' ? `Figure ${n}` : e.kind === 'table' ? `Table ${n}` : 'File'
+    const what = n ? `${{ figure: 'Figure', table: 'Table', data: 'Data', doc: 'Doc' }[e.kind]} ${n}` : 'File'
     let body = ''
     if (isImage(e)) body = `<a href="${esc(url(e.fileId))}" target="_blank" rel="noopener" title="Open the full-resolution file"><img class="fig" src="${esc(thumb(e.fileId))}" alt="${esc(e.title)}" loading="lazy"></a>`
     else if (e.rows) body = tableHtml(e.rows)
@@ -663,7 +672,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
           <div class="ph" data-go="${esc(href({ p: p.id }))}" style="cursor:pointer"><span class="mono no">RP-${pad(i + 1)}</span><h2 style="text-transform:none;letter-spacing:0;font-size:15px">${esc(p.title)}</h2><span class="tiny lc-muted">${esc(STAGES[p.stage] ?? '')}</span><span class="spacer"></span><span class="mono tiny">${g.answered}/${g.total} answered</span><button class="lc-btn sm">Open ${icon('chevron_right', 'sm')}</button></div>
           ${qs.map((q, j) => {
             const gl = questionGlance(m, q)
-            return `<div class="prow" data-go="${esc(href({ p: p.id, s: q.id }))}"><span class="mono no rq">RQ${j + 1}</span><span>${esc(q.title)} <span class="tiny ${gl.needsEvidence ? 'lc-warn' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : `${Q_GLYPH[q.status]} ${esc(Q_STATUS[q.status]).toLowerCase()}`}</span></span>
+            return `<div class="prow" data-go="${esc(href({ p: p.id, s: q.id }))}"><span class="mono no rq">RQ${j + 1}</span><span>${esc(q.title)} <span class="tiny ${gl.needsEvidence ? 'lc-warn' : gl.toConfirm ? 'lc-info' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : gl.toConfirm ? '? which result answers it' : `${Q_GLYPH[q.status]} ${esc(Q_STATUS[q.status]).toLowerCase()}`}</span></span>
               <span class="xs">${[...m.experiments(q.ref), ...m.subQuestions(q.ref).flatMap((sq) => m.experiments(sq.ref))].map((x) => { const dd = isOpen(x) ? due(x.due) : null; return `<span class="xchip st-${esc(x.status)}" title="${esc(x.title)}">${X_GLYPH[x.status]}${dd ? ` <span class="${dd.cls}">${esc(dd.text)}</span>` : ''}</span>` }).join('')}</span></div>`
           }).join('') || '<div class="lc-muted" style="padding:10px 12px">No research questions yet.</div>'}
         </section>`
@@ -772,6 +781,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (act === 'supports' && r) { m.toggleSupports(r, t.dataset.q); render() }
       else if (act === 'supports-click' && r) { const q = rec(ui.sel); if (q?.type === T.question) { m.toggleSupports(r, q.ref); render() } }
       else if (act === 'unlog' && r) { m.removeLog(r, t.dataset.id); render() }
+      else if (act === 'logdate' && r) { ui.logDate = `${r.id}:${t.dataset.id}`; render(); focusSoon('[data-logdate]') }
       else if (act === 'latex' && r) await latex(r)
       else if (act === 'delete' && r) {
         const what = { [T.project]: 'this project with its questions, experiments and evidence files', [T.question]: 'this question with its experiments and evidence files', [T.experiment]: 'this experiment and its evidence files', [T.evidence]: 'this file' }[r.type]
@@ -799,6 +809,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (e.key === 'Escape' && ui.draft) { ui.draft = null; render(); return }
     if (e.key === 'Escape') {
       const back = ui.addingX ?? ui.addingSub ?? ui.menu
+      if (ui.logDate) { e.preventDefault(); ui.logDate = null; render(); return }
       if (ui.addingX || ui.addingQ || ui.addingSub || ui.newProject || ui.menu) { e.preventDefault(); ui.addingX = null; ui.addingQ = false; ui.addingSub = null; ui.newProject = false; ui.menu = null; render(); focusCard(back); return }
       if (ui.sel) { ui.sel = null; render(); return }
     }
@@ -852,6 +863,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     try {
       if (t.dataset?.upload) { upload(t.dataset.upload, t.files); return }
       if (t.dataset?.act === 'tfilter') { ui.tfilter = t.value; render(); return }
+      if (t.dataset?.logdate) { const x = rec(t.dataset.ref); if (x && t.value) m.editLog(x, t.dataset.logdate, { date: t.value }); ui.logDate = null; dirty = true; return }
       const r = rec(t.dataset?.ref)
       if (!r) return
       if (t.dataset.field) { m.update(r, { [t.dataset.field]: t.value }); dirty = true }

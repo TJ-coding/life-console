@@ -1,14 +1,18 @@
 // The lab's notes for AI agents (manifest `agents`): shown by the MCP's extension_data, so an agent knows the records.
 /** For AI agents editing the lab over MCP (extension_data / change_extension_data / add_result / extension_brief). */
 export const AGENTS = `Research lab records. Structure is links, not fields: always link a new record to its parent.
-Start with extension_brief: it shows the work with labels (RP-01, RQ1, RQ1.1, EX1.2, EX1.2 Figure 1) that work as
-refs everywhere here. Creating records returns their labels, so you know what to cite.
+Start with extension_brief: it shows the work with labels (RP-01, RQ1, RQ1a, EX1.2, EX1a.1, EX1.2 Figure 1) that work
+as refs everywhere here. Labels follow the order, so they change when items move; each item's #id (e.g. #k3f9) never
+does: use it in notes you keep. A label that moved since you were shown it is refused, and a change says which labels
+it moved. Creating records returns their labels and #ids.
 - lab.Project {title, stage: idea|active|paused|done, aim?, venue?, due? YYYY-MM-DD, order}
     optional link: Project serves core.Plan/SP-01 (a Strategy plan; read_plan shows a plan's goals and dates)
 - lab.Question {title, status: open|testing|answered|dropped, why?, answer?, order}
-    link: Question partOf Project (RQ1), or partOf another Question for a sub-question (RQ1.1; one level only).
+    link: Question partOf Project (RQ1), or partOf another Question for a sub-question (RQ1a, RQ1b; one level only;
+    EX1.1 is RQ1's own experiment, EX1a.1 one under RQ1a).
     A question's status is always set by hand, sub-questions or not: the brief flags one marked answered while a
-    sub-question is still open, and one marked answered with no result backing it.
+    sub-question is still open, or with no result backing it; if its experiments have outcomes, it lists it to
+    confirm with the person instead (which result answers it is their call).
 - lab.Experiment {title, status: idea|planned|running|waiting|analysing|done|abandoned, start?, due? YYYY-MM-DD,
     hypothesis?, iv? (what varies), dv? (what is measured), controls? (baselines), method?, success? (success if),
     outcome?: supports|refutes|inconclusive, results? (what happened), log?: [{id, at: ISO time, text}] newest first,
@@ -22,14 +26,16 @@ refs everywhere here. Creating records returns their labels, so you know what to
     its path: you run the curl command it returns, so the bytes never pass through you) and makes this record with
     the file's id, name, type, size and sha256 filled in, linked under the experiment. Fields:
     {title (the caption), kind: figure|table|data|doc, label? (your own label, kept as given, e.g. 'Table 35.1';
-    the brief and page also number results per experiment: Figure 1, Table 1), source? (the path that made it),
+    the brief and page also number results per experiment and kind: Figure 1, Table 1, Data 1), source? (the path),
     commit?, command?, and fileId, name, mime, size, sha256 for a file, or rows for a typed table}
     A typed table: add_result with table: CSV, TSV or Markdown text (≤ 200 rows × 30 cols; first row the header).
     Mark that it answers a question with answers: ['RQ1'] (or the link Evidence supports Question), only if the
-    person agrees it does. read_extension_file shows a stored figure back, to check it renders.
+    person agrees it does. read_extension_file shows a stored figure back, to check it renders. Deleting a result
+    record deletes its file; extension_files marks files no record uses (remove_extension_file).
 - A next step: add_task, then link it: {op:'link', from:'core.Todo/T-12', link:'serves', to:'EX1.2'}.
 Log what you did as you go: {op:'append', ref:'EX1.2', field:'log', text:'…'}; add at: 'YYYY-MM-DD' (or an ISO time)
-for work done earlier. Set status as work moves (planned → running → waiting/analysing → done). When an experiment
+for work done earlier. A wrong entry: {op:'edit_entry', ref:'EX1.2', field:'log', id:'<its [id] in the brief>',
+at:'YYYY-MM-DD', text?:'…'} or delete_entry. Set status as work moves (planned → running → waiting/analysing → done). When an experiment
 finishes: outcome, results (a few sentences with the key numbers), and its figures and tables with add_result.
 order: 1, 2, 3… within the parent (the display order; RQ1/EX1.2 numbers follow it). Fields marked ? start empty:
 fill them from what the person gave you or what their own sources support (their repo, notes, logs, job output),
@@ -52,11 +58,14 @@ export const BRIEF = {
     },
   ],
   results: {
-    type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table'], rows: 'rows', file: 'fileId', answers: 'supports',
+    type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table', 'data', 'doc'], rows: 'rows', file: 'fileId', answers: 'supports',
     label: 'label', name: 'name', mime: 'mime', size: 'size', sha256: 'sha256', source: 'source', commit: 'commit', command: 'command',
   },
   flags: [
-    { type: 'lab.Question', when: { status: 'answered' }, without: { link: 'supports', from: 'lab.Evidence' }, say: 'marked answered, but no result backs it' },
+    {
+      type: 'lab.Question', when: { status: 'answered' }, without: { link: 'supports', from: 'lab.Evidence' }, say: 'marked answered, but no result backs it',
+      ask: { kidsWith: 'outcome', say: 'marked answered; ask which of its results answers it, then link it (answers)' },
+    },
     { type: 'lab.Question', when: { status: 'answered' }, openKids: true, say: 'marked answered, but a sub-question is still open' },
   ],
 }

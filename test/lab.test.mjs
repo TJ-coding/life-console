@@ -143,7 +143,7 @@ test('lab: the brief for agents reads the records as the page shows them', async
   assert.match(out, /last log \d{4}-\d\d-\d\d: Started the sweep on 4 GPUs/)
   assert.ok(out.indexOf('EX1.2 Correlate') < out.indexOf('EX2.1 Centered'), 'soonest due first')
   assert.match(out, /Needs attention:\n- RP-01 RQ2 Does centered cosine fix it\?: marked answered, but no result backs it/)
-  assert.match(out, /EX1\.1 Hub score per layer \(done; outcome supports; found: Hub score rises from 0\.12 to 0\.83 by layer 32; Table 1 "Hub score by layer"\)/)
+  assert.match(out, /EX1\.1 #\w+ Hub score per layer \(done; outcome supports; found: Hub score rises from 0\.12 to 0\.83 by layer 32; Table 1 "Hub score by layer"\)/)
 
   const one = brief(state, { pkg: 'tj/lab', cfg, ms, item: 'EX1.2' })
   assert.match(one, /^# RP-01 EX1\.2 Correlate with disagreement\nref lab\.Experiment\//)
@@ -151,7 +151,7 @@ test('lab: the brief for agents reads the records as the page shows them', async
   assert.match(one, /What its siblings found:\n- EX1\.1 Hub score per layer: supports; Hub score rises/)
   assert.match(one, /\(not filled in: .*method/)
   const done = brief(state, { pkg: 'tj/lab', cfg, ms, item: 'EX1.1' })
-  assert.match(done, /Results:\n- Table 1: Hub score by layer \(ref lab\.Evidence\/\w+\)\n {4}layer\thub\n {4}4\t0\.12/)
+  assert.match(done, /Results:\n- Table 1 #\w+: Hub score by layer \(ref lab\.Evidence\/\w+\)\n {4}layer\thub\n {4}4\t0\.12/)
 
   assert.equal(resolve(state, cfg, 'EX2.1'), x3.ref)
   assert.equal(resolve(state, cfg, 'RP-01 RQ2'), q2.ref)
@@ -210,13 +210,13 @@ test('lab: sub-questions (one level), an experiment answering several questions,
 
   // the brief numbers them as the page does
   const out = brief(state, { pkg: 'tj/lab', cfg, ms })
-  assert.match(out, /- RP-01 EX1\.2\.1 Long-context sweep: waiting, due 2026-12-06 \(in 3d\)\n {4}under RP-01 Cutoffs › RQ1 Does the cutoff matter\? › RQ1\.2 For long contexts\?\n {4}waiting on: slurm 812345/)
+  assert.match(out, /- RP-01 EX1b\.1 Long-context sweep: waiting, due 2026-12-06 \(in 3d\)\n {4}under RP-01 Cutoffs › RQ1 Does the cutoff matter\? › RQ1b For long contexts\?\n {4}waiting on: slurm 812345/)
   assert.match(out, /under RP-01 Cutoffs › RQ1 Does the cutoff matter\? \(also for RQ2\)/)
-  assert.match(out, /RQ2 Is it the same across languages\?.*\n {4}↳ also EX1\.1 Sweep cutoffs/)
-  assert.equal(resolve(state, cfg, 'RQ1.2'), s2.ref)
-  assert.equal(resolve(state, cfg, 'EX1.2.1'), xb.ref)
-  assert.match(brief(state, { pkg: 'tj/lab', cfg, ms, item: 'RQ2' }), /Under it:\n- EX1\.1 Sweep cutoffs.*\[from RQ1, also for this\]/)
-  assert.match(brief(state, { pkg: 'tj/lab', cfg, ms, item: 'EX1.2.1' }), /repo: github\.com\/me\/cut[\s\S]*jobs: slurm 812345/)
+  assert.match(out, /RQ2 #\w+ Is it the same across languages\?.*\n {4}↳ also EX1\.1 Sweep cutoffs/)
+  assert.equal(resolve(state, cfg, 'RQ1b'), s2.ref)
+  assert.equal(resolve(state, cfg, 'EX1b.1'), xb.ref)
+  assert.match(brief(state, { pkg: 'tj/lab', cfg, ms, item: 'RQ2' }), /Under it:\n- EX1\.1 #\w+ Sweep cutoffs.*\[from RQ1, also for this\]/)
+  assert.match(brief(state, { pkg: 'tj/lab', cfg, ms, item: 'EX1b.1' }), /repo: github\.com\/me\/cut[\s\S]*jobs: slurm 812345/)
 
   // the parent's status is set by hand; answered with a sub-question open is flagged, on the page and in the brief
   m.update(m.get(q1.ref), { status: 'answered' })
@@ -246,8 +246,8 @@ test('lab: results in the brief: own labels kept, provenance, numbering; a backd
   const t2 = m.addTable(m.get(x.ref), { title: 'Auto label', rows: [['a']] })
   Object.assign(state.entities.find((r) => r.id === t2.id), { source: '$DATA_DIR/35/js.csv', commit: 'f373955', command: 'python analyse.py --cutoff all' })
   const one = brief(state, { pkg: 'tj/lab', cfg, item: 'EX1.1' })
-  assert.match(one, /- Table 1 \[Table 35\.1\]: JS by cutoff/)
-  assert.match(one, /- Table 2: Auto label \(ref/, 'a label made from the caption is not shown')
+  assert.match(one, /- Table 1 #\w+ \[Table 35\.1\]: JS by cutoff/)
+  assert.match(one, /- Table 2 #\w+: Auto label \(ref/, 'a label made from the caption is not shown')
   assert.match(one, /from \$DATA_DIR\/35\/js\.csv @ f373955 by `python analyse\.py --cutoff all`/)
   assert.equal(resolve(state, cfg, 'EX1.1 Table 2'), t2.ref, "a result's label is a ref")
   let xr = m.addLog(m.get(x.ref), 'today')
@@ -273,4 +273,24 @@ test('agents: tables as CSV, TSV or Markdown; paths for the shell', async () => 
   assert.equal(shellPath('~/f.png'), '"$HOME/f.png"')
   assert.equal(shellPath('x`rm -rf`'), '"x\\`rm -rf\\`"', 'no command substitution')
   assert.equal(shellPath('a$(id)/${HOME}'), '"a\\$(id)/${HOME}"')
+})
+
+test('lab: answered after experiments with outcomes is for the person to confirm; a log date can be fixed', () => {
+  const { m, state } = setup()
+  const q = m.addQuestion(m.addProject('P').ref, 'Q')
+  const x = m.addExperiment(q.ref, 'X')
+  m.update(m.get(q.ref), { status: 'answered' })
+  assert.equal(questionGlance(m, m.get(q.ref)).needsEvidence, true, 'nothing to go on: a fault')
+  m.update(m.get(x.ref), { outcome: 'supports' })
+  const gl = questionGlance(m, m.get(q.ref))
+  assert.equal(gl.needsEvidence, false)
+  assert.equal(gl.toConfirm, true, 'an outcome under it: which result answers it is theirs to say')
+  let xr = m.addLog(m.get(x.ref), 'yesterday really')
+  xr = m.addLog(xr, 'older', '2026-11-20T10:00:00Z')
+  const id = xr.log.find((e) => e.text === 'yesterday really').id
+  xr = m.editLog(xr, id, { date: '2026-11-10' })
+  assert.deepEqual(xr.log.map((e) => e.text), ['older', 'yesterday really'], 'resorted')
+  assert.equal(new Date(xr.log[1].at).getDate(), 10)
+  assert.equal(m.editLog(xr, id, { date: '2999-01-01' }).log.find((e) => e.id === id).at, xr.log[1].at, 'not in the future')
+  void state
 })

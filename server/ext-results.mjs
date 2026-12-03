@@ -31,11 +31,12 @@ export function resultsOf(cfg, pkg) {
 /**
  * Record one result. spec: { under (label or ref), caption, label?, kind?, answers?: [labels], source?, commit?,
  * command?, table? (CSV / TSV / Markdown text, or rows) }; file: the saved file's meta ({ id, name, type, size,
- * sha256 }) or null for a typed-in table. Mutates state. → { ref, label, reused, line }
+ * sha256 }) or null for a typed-in table. seen: the labels the agent was shown (resolve refuses one that moved).
+ * Mutates state. → { ref, label, reused, line }
  */
-export function addResult(state, { pkg, cfg, spec = {}, file = null, now }) {
+export function addResult(state, { pkg, cfg, spec = {}, file = null, now, seen = null }) {
   const rc = resultsOf(cfg, pkg)
-  const res = (r) => resolve(state, cfg, r)
+  const res = (r) => resolve(state, cfg, r, { seen })
   if (!spec.under) throw bad('under: the item it is a result of, e.g. EX1.2')
   const under = res(spec.under)
   const t0 = treeOf(state, cfg)
