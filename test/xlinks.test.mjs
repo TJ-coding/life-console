@@ -107,7 +107,7 @@ test('MCP changes: a link into a declared extension, pinned; deleting a cited re
 
   // the table changes after it was linked: the paper's brief says so; linking again marks it checked
   m.updateTable(m.get(ev.ref), { rows: [['a'], ['2']] })
-  assert.match(brief(state, { pkg: 'tj/paper', cfg: PAPER_BRIEF, others }), /Needs attention:\n- P-01 C1 Dynamics help: a stale link: supports ← lab EX1\.1 Table 1 .*\[stale: rows changed since it was linked\]/)
+  assert.match(brief(state, { pkg: 'tj/paper', cfg: PAPER_BRIEF, others }), /Needs attention:\n- P-01 C1 #\w+ Dynamics help: a stale link: supports ← lab EX1\.1 Table 1 .*\[stale: rows changed since it was linked\]/)
   changeData(state, { pkg: 'tj/paper', reads: new Set(['lab']), resolve: res, changes: [{ op: 'link', from: 'lab:EX1.1 Table 1', link: 'supports', to: `paper.Claim/${c.id}` }] })
   assert.doesNotMatch(brief(state, { pkg: 'tj/paper', cfg: PAPER_BRIEF, others }), /stale/)
 

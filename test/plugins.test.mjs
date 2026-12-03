@@ -949,7 +949,7 @@ test('Research lab over MCP: local files by upload link, results in one step, re
   // the person's call, not a fault: answered, its experiment has an outcome, no result linked
   await t('change_extension_data', { name: pkg, changes: [{ op: 'update', ref: 'RQ2', fields: { status: 'answered' } }, { op: 'update', ref: 'EX1a.1', fields: { outcome: 'supports' } }] })
   const conf = (await t('extension_brief', { name: pkg })).text
-  assert.match(conf, /To confirm with the person[^\n]*\n- RP-01 RQ2 Across languages\?: marked answered; ask which of its results answers it, then link it \(answers\) \(EX1a\.1 supports\)/)
+  assert.match(conf, /To confirm with the person[^\n]*\n- RP-01 RQ2 #\w+ Across languages\?: marked answered; ask which of its results answers it, then link it \(answers\) \(EX1a\.1 supports\)/)
   assert.doesNotMatch(conf, /RQ2 Across languages\?: marked answered, but no result backs it/)
   // deleting a result deletes its file; an unused file is listed and can go
   const fig = (await doc()).entities.find((r) => r.type === 'lab.Evidence' && r.name === 'js_by_cutoff.png')
