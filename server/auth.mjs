@@ -112,7 +112,7 @@ export function createAuth(db, cfg, signups = null) {
       const scopes = row.t.scope ? row.t.scope.split(' ') : []
       if (scopes.length && !scopes.includes(scope)) return null
       if (!row.t.lastUsedAt || Date.now() - row.t.lastUsedAt.getTime() > 3600000) await db.update(apiTokens).set({ lastUsedAt: new Date() }).where(eq(apiTokens.id, row.t.id))
-      return { user: row.u, via: 'token', scopes }
+      return { user: row.u, via: 'token', scopes, tokenName: row.t.name }
     }
     const token = parseCookies(req.headers.cookie)[COOKIE]
     if (!token) return null
@@ -191,12 +191,21 @@ export function createAuth(db, cfg, signups = null) {
     const [t] = await db.select({ scope: apiTokens.scope }).from(apiTokens).where(and(eq(apiTokens.userId, userId), eq(apiTokens.name, String(name).slice(0, 60)))).limit(1)
     return t ? (t.scope || '').split(' ').includes(scope) : null
   }
+  /** Tokens with a scope (Claude's connections), for Settings: never the token itself. */
+  async function listScopedTokens(userId, scope) {
+    const rows = await db.select({ name: apiTokens.name, scope: apiTokens.scope, createdAt: apiTokens.createdAt, lastUsedAt: apiTokens.lastUsedAt }).from(apiTokens).where(eq(apiTokens.userId, userId))
+    return rows.filter((r) => (r.scope || '').split(' ').includes(scope)).map((r) => ({ ...r, scopes: r.scope.split(' ') })).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+  }
+  async function removeApiToken(userId, name) {
+    const gone = await db.delete(apiTokens).where(and(eq(apiTokens.userId, userId), eq(apiTokens.name, String(name).slice(0, 60)))).returning({ id: apiTokens.id })
+    return gone.length > 0
+  }
   async function purgeExpired() {
     await db.delete(sessions).where(lt(sessions.expiresAt, new Date()))
     await db.delete(passwordResets).where(lt(passwordResets.expiresAt, new Date(Date.now() - 86400000)))
   }
 
-  return { findUserByEmail, createUser, googleSignIn, startSession, clearCookie, identify, endSession, endOtherSessions, setPassword, createResetToken, useResetToken, createApiToken, replaceApiToken, setTokenScope, hasTokenScope, purgeExpired }
+  return { findUserByEmail, createUser, googleSignIn, startSession, clearCookie, identify, endSession, endOtherSessions, setPassword, createResetToken, useResetToken, createApiToken, replaceApiToken, setTokenScope, hasTokenScope, listScopedTokens, removeApiToken, purgeExpired }
 }
 
 export function parseCookies(header = '') {

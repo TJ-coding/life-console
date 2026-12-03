@@ -17,7 +17,7 @@ import { createSignups } from './signups.mjs'
 import { createRegistry } from './registry.mjs'
 import { createVault } from './vault.mjs'
 import { createNet } from './netfetch.mjs'
-import { createConsent, TRUST_HEADERS, CLAUDE_TOKEN } from './consent.mjs'
+import { createConsent, TRUST_HEADERS, CLAUDE_TOKEN, machineOf } from './consent.mjs'
 import { createWorkshopLive } from './workshop-live.mjs'
 import { createMcp, staticCheck } from './mcp.mjs'
 import { ENTRY, LIBS, rewriteImports } from '../src/sdk/files.js'
@@ -454,9 +454,10 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
         limit(`conn:${uid}`, 120, 60000)
         return send(res, 200, await vault.request(uid, await body(req, 128 * 1024)))
       }
-      case 'GET /api/claude': { // Settings → Claude: is Claude connected, and may it see the planner (changed only on the trusted page)
+      case 'GET /api/claude': { // Settings → Claude: the machines connected, and whether each may see the planner (changed only on the trusted page)
         const planner = await auth.hasTokenScope(uid, CLAUDE_TOKEN, 'planner')
-        return send(res, 200, { connected: planner !== null, planner: !!planner })
+        const machines = (await auth.listScopedTokens(uid, 'extensions')).map((t) => ({ machine: machineOf(t.name), planner: t.scopes.includes('planner'), createdAt: t.createdAt, lastUsedAt: t.lastUsedAt }))
+        return send(res, 200, { connected: planner !== null, planner: !!planner, machines })
       }
       case 'GET /api/auth/me':
         return send(res, 200, { user: publicUser(user) })

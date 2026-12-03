@@ -1,6 +1,6 @@
 <script setup>
 // S-90 · Settings — install on phone, notifications, sync, appearance, data.
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { registry } from '../sdk'
 import { edition, editions, setEdition, isEnabled, isDefault, setAddOn, feature } from '../edition'
 import { state, ui, toggleTheme, setAccent, ACCENTS, resetDemo, clearPlanner, toast, normalizeState, addBlockout, capH, DEFAULT_CAPACITY_H } from '../store'
@@ -16,9 +16,23 @@ import PluginSlot from '../components/PluginSlot.vue'
 import { api, trustUrl } from '../sdk/client.js'
 
 /* ── Claude: planner access is its own permission, switched on the trusted page (server/consent.mjs) ── */
-const claude = ref({ connected: false, planner: false })
-const claudeLink = (on) => trustUrl(on ? 'claude-planner' : 'claude-planner-off', {}, '/app#/settings')
-onMounted(async () => { if (auth.user) try { claude.value = await api('GET', '/api/claude') } catch { /* older server, or offline */ } })
+const claude = ref({ connected: false, planner: false, machines: [] })
+// Claude on each machine has its own connection; changes are confirmed on the trusted page
+const claudeLink = (on, machine = '') => trustUrl(on ? 'claude-planner' : 'claude-planner-off', machine ? { machine } : {}, '/app#/settings?claude=1')
+const claudeRemove = (machine = '') => trustUrl('claude-remove', machine ? { machine } : {}, '/app#/settings?claude=1')
+const newMachine = ref('')
+const machineTaken = computed(() => claude.value.machines?.some((m) => m.machine.toLowerCase() === newMachine.value.trim().toLowerCase()))
+const connectLink = computed(() => trustUrl('claude', { machine: newMachine.value.trim() }, '/app#/settings?claude=1'))
+const connectMachine = () => { if (newMachine.value.trim()) window.location.href = connectLink.value }
+const usedAgo = (at) => {
+  if (!at) return 'not used yet'
+  const h = (Date.now() - new Date(at).getTime()) / 3600000
+  return h < 1 ? 'used in the last hour' : h < 48 ? `used ${Math.round(h)}h ago` : `used ${Math.round(h / 24)}d ago`
+}
+// on a fresh load the account arrives after mount: fetch once it's known
+const loadClaude = async () => { try { claude.value = { machines: [], ...(await api('GET', '/api/claude')) } } catch { /* older server, or offline */ } }
+watch(() => auth.user?.id, (id) => { if (id) loadClaude() }, { immediate: true })
+onMounted(() => { if (route.query.claude) setTimeout(() => document.getElementById('claude')?.scrollIntoView({ block: 'start' }), 300) })
 
 /* ── account ── */
 const acctName = ref(auth.user?.name ?? '')
@@ -190,14 +204,24 @@ function toggleBoDay(b, i) {
         <PluginSlot name="settings.section" />
       </div>
     </section>
-    <section v-if="claude.connected" id="claude" class="panel">
-      <div class="panel-h"><span class="icon sm">smart_toy</span><h2>Claude</h2><span class="spacer"></span><span class="tiny muted">connected to the workshop</span></div>
+    <section v-if="auth.user" id="claude" class="panel">
+      <div class="panel-h"><span class="icon sm">smart_toy</span><h2>Claude &amp; AI agents</h2><span class="spacer"></span><span class="tiny muted">Life Console MCP</span></div>
       <div class="panel-b col">
-        <div class="row">
-          <div class="grow"><b>Planner access: {{ claude.planner ? 'on' : 'off' }}</b><div class="small muted">{{ claude.planner ? 'Claude can read your tasks, time blocks, deadlines and plans, add tasks and deadlines, and change or complete tasks. It never deletes anything.' : 'Claude can build extensions but can\'t see your planner.' }}</div></div>
-          <a class="btn" :href="claudeLink(!claude.planner)">{{ claude.planner ? 'Turn off' : 'Turn on' }}</a>
+        <p class="small muted claude-intro">Let Claude Code (or any app that speaks MCP) use your Life Console: today's plan, tasks, deadlines and plans, your extensions and what they keep, like research projects and experiments. Connect each machine once.</p>
+        <div v-for="m in claude.machines" :key="m.machine || '-'" class="row claude-m">
+          <span class="icon sm muted">computer</span>
+          <div class="grow">
+            <b>{{ m.machine || 'First connection' }}</b>
+            <div class="tiny muted">{{ m.planner ? 'Planner and extensions' : 'Extension workshop only' }} · {{ usedAgo(m.lastUsedAt) }}</div>
+          </div>
+          <a class="btn sm" :href="claudeLink(!m.planner, m.machine)" :title="m.planner ? 'Claude keeps the workshop but stops seeing your planner' : 'Let Claude on this machine read and change your planner'">{{ m.planner ? 'Planner off' : 'Planner on' }}</a>
+          <a class="btn sm danger-ghost" :href="claudeRemove(m.machine)" title="Disconnect this machine">Disconnect</a>
         </div>
-        <p class="tiny muted">Changes are confirmed on the trusted page.</p>
+        <form class="row wrap claude-add" @submit.prevent="connectMachine">
+          <input v-model="newMachine" class="input grow" maxlength="40" :placeholder="claude.machines?.length ? 'Another machine, e.g. Lab workstation' : 'This machine\'s name, e.g. MacBook Pro'" aria-label="Machine name" />
+          <a class="btn primary" :class="{ disabled: !newMachine.trim() }" :aria-disabled="!newMachine.trim()" :href="newMachine.trim() ? connectLink : undefined"><span class="icon sm">terminal</span>{{ machineTaken ? 'Reconnect it' : 'Get the command' }}</a>
+        </form>
+        <p class="tiny muted">The next page confirms and shows a <code>claude mcp add …</code> command with a token for that machine, once. Paste it into a terminal there and restart Claude Code. {{ machineTaken ? 'Reconnecting replaces that machine\'s old token.' : 'Other machines stay connected.' }}</p>
       </div>
     </section>
     <section v-if="auth.user" class="panel">
@@ -569,4 +593,8 @@ function toggleBoDay(b, i) {
 .swatch.green { background: #3fb68b; }
 .ed-opt { gap: 8px; align-items: center; cursor: pointer; }
 .ed-opt input { margin: 0; }
+.claude-intro { margin: 0 0 4px; }
+.claude-m { gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
+.claude-add { gap: 8px; margin-top: 6px; }
+.btn.disabled { opacity: .5; pointer-events: none; }
 </style>

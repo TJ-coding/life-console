@@ -255,7 +255,10 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
   }
 
   // planner access (a separate permission)
-  const askPlanner = (req) => fail(`Claude can't see this person's planner: that's a separate permission from the workshop. Ask them, and if they agree, they confirm it here: ${siteOf(req)}/trust?do=claude-planner`)
+  const askPlanner = (req, tokenName = '') => {
+    const machine = String(tokenName).startsWith('Claude: ') ? String(tokenName).slice(8) : ''
+    return fail(`Claude can't see this person's planner: that's a separate permission this connection doesn't have. Ask them, and if they agree, they confirm it here: ${siteOf(req)}/trust?do=claude-planner${machine ? `&machine=${encodeURIComponent(machine)}` : ''} (or Settings → Claude).`)
+  }
   /** Edit the planner in the server's lock, like the notification's Mark done. */
   async function edit(user, req, fn) {
     let out
@@ -737,7 +740,7 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
     },
   }
 
-  async function call(msg, user, req, scopes = []) {
+  async function call(msg, user, req, scopes = [], tokenName = '') {
     const { method, params = {} } = msg
     if (method === 'initialize') {
       const v = PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[1]
@@ -749,7 +752,7 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
       const h = handlers[params.name]
       if (!h) throw Object.assign(new Error(`Unknown tool: ${params.name}`), { code: -32602 })
       limit(`mcp:${user.id}`, 600, 3600000)
-      if (PLANNER_TOOLS.has(params.name) && (!planner || !scopes.includes('planner'))) return askPlanner(req)
+      if (PLANNER_TOOLS.has(params.name) && (!planner || !scopes.includes('planner'))) return askPlanner(req, tokenName)
       await live.ensure?.(user.id) // the saved draft, after a restart
       try { return await h(params.arguments ?? {}, user, req) } catch (e) { if (e.status && e.status < 500) return fail(e.message); throw e }
     }
@@ -790,7 +793,7 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
     for (const m of msgs) {
       if (!m || m.jsonrpc !== '2.0' || typeof m.method !== 'string') { out.push({ jsonrpc: '2.0', id: m?.id ?? null, error: { code: -32600, message: 'Invalid request' } }); continue }
       if (m.id === undefined) continue // a notification (e.g. notifications/initialized)
-      try { out.push({ jsonrpc: '2.0', id: m.id, result: await call(m, who.user, req, who.scopes) }) } catch (e) {
+      try { out.push({ jsonrpc: '2.0', id: m.id, result: await call(m, who.user, req, who.scopes, who.tokenName) }) } catch (e) {
         if (!e.code && (!e.status || e.status >= 500)) log(`[mcp] ${m.method} failed: ${e.message}`)
         out.push({ jsonrpc: '2.0', id: m.id, error: { code: e.code ?? (e.status === 429 ? -32000 : -32603), message: e.code || e.status ? e.message : 'Internal error' } })
       }

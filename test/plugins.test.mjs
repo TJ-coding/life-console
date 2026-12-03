@@ -427,7 +427,7 @@ test('live workshop over MCP: a workshop-only token, drafts reach the open works
   const tokenOf = async (c) => {
     const done = await confirm(c, 'do=claude')
     assert.equal(done.status, 200, done.text.slice(0, 300))
-    assert.match(done.text, /claude mcp add --transport http life-console http:\/\/lc\.test\/mcp/)
+    assert.match(done.text, /claude mcp add --scope user --transport http life-console http:\/\/lc\.test\/mcp/)
     return /Bearer (lct_[^&"\s]+)/.exec(done.text)[1]
   }
   const bob = client(); const alice = client()
@@ -1004,13 +1004,50 @@ test('workshop drafts are checked on the server when no workshop is open', async
 test('Settings → Claude: shows whether Claude is connected and may see the planner', async () => {
   const gus = client()
   await gus('POST', '/api/auth/signup', { email: 'set-gus@x.test', password: 'pw-set-12345' }, OWN_IP)
-  assert.deepEqual((await gus('GET', '/api/claude')).body, { connected: false, planner: false })
+  const st = async () => { const b = (await gus('GET', '/api/claude')).body; return { connected: b.connected, planner: b.planner, machines: b.machines.map((m) => `${m.machine || '-'} ${m.planner}`) } }
+  assert.deepEqual(await st(), { connected: false, planner: false, machines: [] })
   const tok = await mcpToken(gus)
-  assert.deepEqual((await gus('GET', '/api/claude')).body, { connected: true, planner: false })
+  assert.deepEqual(await st(), { connected: true, planner: false, machines: ['- false'] })
   await confirm(gus, 'do=claude-planner&back=/app%23/settings')
-  assert.deepEqual((await gus('GET', '/api/claude')).body, { connected: true, planner: true })
+  assert.deepEqual(await st(), { connected: true, planner: true, machines: ['- true'] })
   assert.equal((await raw('GET', '/api/claude', undefined, { Authorization: `Bearer ${tok}` })).status, 401, "Claude's own token can't read it")
   assert.equal((await gus('POST', '/api/claude', {})).status, 404, 'no way to switch it outside the trusted page')
+})
+
+test('Claude on several machines: each its own connection, full access in one step, the others stay connected', async () => {
+  const hel = client()
+  await hel('POST', '/api/auth/signup', { email: 'machines-hel@x.test', password: 'pw-machines-1234' }, OWN_IP)
+  await hel('PUT', '/api/state', { state: { schemaVersion: 2, settings: { timezone: 'UTC' }, todos: [{ id: 'T-1', title: 'Write intro', done: false }], deadlines: [], plans: [] }, baseVersion: 0 })
+  const page = await hel('GET', '/trust?do=claude&machine=MacBook%20Pro', undefined, NAV)
+  assert.match(page.text, /<b>MacBook Pro<\/b>/)
+  assert.match(page.text, /<form[^]*name="planner" value="1" checked[^]*<\/form>/, 'planner access is offered, ticked, inside the form')
+  const connect = async (machine, fields) => {
+    const done = await confirm(hel, `do=claude&machine=${encodeURIComponent(machine)}`, fields)
+    assert.match(done.text, /claude mcp add --scope user --transport http life-console http:\/\/[^ ]+\/mcp --header &quot;Authorization: Bearer lct_/)
+    return /Bearer (lct_[^&"\s]+)/.exec(done.text)[1]
+  }
+  const mac = await connect('MacBook Pro', { planner: '1' })
+  const lab = await connect('Lab workstation', {})
+  assert.match((await mcpTool(mac, 'find_in_planner', { query: 'intro' })).content[0].text, /Write intro/, 'one step: the planner too')
+  const no = (await mcpTool(lab, 'today')).content[0].text
+  assert.match(no, /trust\?do=claude-planner&machine=Lab%20workstation/, 'the link names the machine')
+  const machines = (await hel('GET', '/api/claude')).body.machines
+  assert.deepEqual(machines.map((m) => [m.machine, m.planner]), [['MacBook Pro', true], ['Lab workstation', false]])
+  assert.ok(machines[0].lastUsedAt, 'it says when it was last used')
+  assert.equal(JSON.stringify(machines).includes('lct_'), false, 'tokens never leave the trusted page')
+
+  await confirm(hel, 'do=claude-planner&machine=Lab%20workstation')
+  assert.match((await mcpTool(lab, 'find_in_planner', { query: 'intro' })).content[0].text, /Write intro/)
+  // reconnecting one machine replaces only its token
+  const mac2 = await connect('MacBook Pro', { planner: '1' })
+  assert.equal((await raw('POST', '/mcp', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), { 'Content-Type': 'application/json', Authorization: `Bearer ${mac}` })).status, 401, 'the old MacBook token stops')
+  assert.match((await mcpTool(mac2, 'find_in_planner', { query: 'intro' })).content[0].text, /Write intro/)
+  assert.match((await mcpTool(lab, 'find_in_planner', { query: 'intro' })).content[0].text, /Write intro/, 'the lab machine stays connected')
+  // disconnect one
+  await confirm(hel, 'do=claude-remove&machine=Lab%20workstation')
+  assert.equal((await raw('POST', '/mcp', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), { 'Content-Type': 'application/json', Authorization: `Bearer ${lab}` })).status, 401)
+  assert.deepEqual((await hel('GET', '/api/claude')).body.machines.map((m) => m.machine), ['MacBook Pro'])
+  assert.match((await hel('GET', '/trust?do=claude&machine=%3Cscript%3EEvil', undefined, NAV)).text, /<b>scriptEvil<\/b>/, 'names are cleaned')
 })
 
 // The server's previewer (server/previewer.mjs) against a real headless Chrome. Runs when PREVIEW_CHROME names a

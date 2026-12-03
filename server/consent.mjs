@@ -21,6 +21,10 @@ import { tokenRequest } from './oauth.mjs'
 const NONCE_TTL = 15 * 60000
 /** The token Claude's MCP connection uses (server/mcp.mjs): scope 'extensions', plus 'planner' once confirmed here. */
 export const CLAUDE_TOKEN = 'Claude (workshop)'
+/** Each machine Claude runs on has its own connection (token) 'Claude: <machine>'; without a machine, the first one. */
+export const cleanMachine = (m) => String(m ?? '').replace(/[^\w .()'-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40)
+export const claudeTokenName = (machine) => (cleanMachine(machine) ? `Claude: ${cleanMachine(machine)}` : CLAUDE_TOKEN)
+export const machineOf = (tokenName) => (String(tokenName ?? '').startsWith('Claude: ') ? tokenName.slice(8) : '')
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 export const TRUST_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
@@ -38,9 +42,10 @@ const KINDS = {
   toggle: { title: 'Switch an extension on or off' },
   'auto-update': { title: 'Auto-update an extension' },
   token: { title: 'Create an access token', danger: true },
-  claude: { title: 'Connect Claude to the workshop' },
+  claude: { title: 'Connect Claude to Life Console', danger: true },
   'claude-planner': { title: 'Let Claude see and change your planner', danger: true },
   'claude-planner-off': { title: 'Stop Claude seeing your planner' },
+  'claude-remove': { title: 'Disconnect Claude' },
   'dev-test': { title: 'Live test a draft on your real planner', danger: true },
   'vault-save': { title: 'Save a connection key', danger: true },
   connect: { title: 'Connect an account', danger: true },
@@ -136,7 +141,8 @@ ${v.changelog ? `<p><b>What's new:</b> ${esc(v.changelog.slice(0, 600))}</p>` : 
     } else if (kind === 'remove' || kind === 'toggle') {
       action.pkg = String(q.get('pkg') ?? '')
       if (kind === 'toggle') action.on = q.get('on') === '1'
-      details = `<p>${kind === 'remove' ? 'Remove' : action.on ? 'Switch on' : 'Switch off'} <code>${esc(action.pkg)}</code>.</p>${kind === 'remove' ? '<label class="check"><input type="checkbox" name="forget" value="1"> Also delete its data from my planner</label>' : ''}`
+      details = `<p>${kind === 'remove' ? 'Remove' : action.on ? 'Switch on' : 'Switch off'} <code>${esc(action.pkg)}</code>.</p>`
+      if (kind === 'remove') fields = '<label class="check"><input type="checkbox" name="forget" value="1"> Also delete its data from my planner</label>'
     } else if (kind === 'auto-update') {
       action.pkg = String(q.get('pkg') ?? '')
       action.on = q.get('on') === '1'
@@ -156,13 +162,22 @@ ${v.changelog ? `<p><b>What's new:</b> ${esc(v.changelog.slice(0, 600))}</p>` : 
       action.name = String(q.get('name') ?? 'Mac app').slice(0, 60)
       details = `<p>An access token lets the app named <b>${esc(action.name)}</b> read your planner and mark tasks done, without signing in. It replaces that name's previous token.</p>`
     } else if (kind === 'claude') {
-      details = '<p>Claude (Claude Code, or another app that supports MCP) can work in your workshop and manage your extensions: publish, edit listings, remove and switch off. It can\'t see your planner, and installing, updating or switching on still asks you here.</p><p class="muted">Connecting again replaces the previous connection (and switches planner access off).</p>'
+      action.machine = cleanMachine(q.get('machine'))
+      const on = action.machine ? `<b>${esc(action.machine)}</b>` : 'this machine'
+      details = `<p>Connect Claude (Claude Code, or another app that supports MCP) on ${on} to Life Console. It can work in your extension workshop and manage your extensions; installing, updating or switching one on still asks you here.</p>`
+      // inputs go in `fields`: they're inside the form
+      fields = `<label class="check"><input type="checkbox" name="planner" value="1" checked> Also let it read and change my planner: tasks, time blocks, deadlines, plans, and what extensions keep (like research projects). It sends what it reads to Anthropic, or whichever AI the app uses. It can add and change, never delete planner records.</label>
+<p class="muted">${action.machine ? `Connecting ${esc(action.machine)} again replaces its previous connection.` : 'Connecting again without a machine name replaces your first connection.'} Your other machines stay connected. Settings → Claude lists them.</p>`
+    } else if (kind === 'claude-remove') {
+      action.machine = cleanMachine(q.get('machine'))
+      details = `<p>Disconnect Claude on <b>${esc(action.machine || 'your first connection')}</b>. It can't reach Life Console any more; your other machines stay connected.</p>`
     } else if (kind === 'claude-planner' || kind === 'claude-planner-off') {
-      const has = await auth.hasTokenScope(user.id, CLAUDE_TOKEN, 'planner')
+      action.machine = cleanMachine(q.get('machine'))
+      const has = await auth.hasTokenScope(user.id, claudeTokenName(action.machine), 'planner')
       if (has === null) return { noClaude: true }
       if (kind === 'claude-planner') {
         warning = 'Claude will read your tasks, time blocks, deadlines and plans, and the app you connected sends them to Anthropic (or whichever AI it uses). It can add tasks and deadlines and change or complete tasks. It can\'t delete anything.'
-        details = `<p>This is separate from the workshop: Claude already connected there can't see your planner until you confirm here.${has ? ' <b>It already can.</b>' : ''}</p><p class="muted">Every change is labelled "Claude" and kept in your planner's snapshots. Switch it off any time at <a href="/trust?do=claude-planner-off" style="color:inherit">${esc(origin(req))}/trust?do=claude-planner-off</a>, or by connecting Claude again.</p>`
+        details = `<p>${action.machine ? `Claude on <b>${esc(action.machine)}</b>` : 'Claude'} will be able to read and change your planner.${has ? ' <b>It already can.</b>' : ''}</p><p class="muted">Every change is labelled "Claude" and kept in your planner's snapshots. Switch it off any time in Settings → Claude.</p>`
       } else {
         details = `<p>Claude keeps working in your workshop, but can no longer read or change your planner.${has ? '' : ' <span class="muted">(It can\'t now either.)</span>'}</p>`
       }
@@ -254,7 +269,7 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
     if (d.vaultOff) return page('Vault off', `<h1>Connections are off on this server</h1><p>The server's admin hasn't set a vault key (VAULT_KEY).</p>${back()}`)
     if (d.noHandle) return page('Choose a handle', `<h1>Choose a handle first</h1><p>Your handle is your address for sharing (Extensions → Publishing).</p>${back()}`)
     if (d.noDraft) return page('No draft', `<h1>There's no draft to test</h1><p>Open the workshop, or ask Claude to write one, then try again.</p>${back()}`)
-    if (d.noClaude) return page('Connect Claude first', `<h1>Connect Claude first</h1><p>Planner access is added to Claude's workshop connection: <a href="/trust?do=claude" style="color:inherit">connect Claude</a>, then come back here.</p>${back()}`)
+    if (d.noClaude) return page('Connect Claude first', `<h1>Connect Claude first</h1><p>Planner access is added to a Claude connection: connect the machine in Settings → Claude &amp; AI agents (it offers planner access in the same step).</p>${back()}`)
     if (d.noPassword) return page('No password', `<h1>This account signs in with Google</h1><p>It has no password to change.</p>${back()}`)
     const backTo = safeBack(url.searchParams.get('back'))
     d.action.back = backTo
@@ -300,9 +315,16 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
         return { msg: `Token for ${a.name} created. It is shown once.`, token }
       }
       case 'claude': {
-        const token = await auth.replaceApiToken(uid, CLAUDE_TOKEN, 'extensions')
-        log(`[consent] workshop token for ${uid.slice(0, 8)}`)
-        return { msg: 'Claude can now work in your workshop. Run this once in a terminal, then ask Claude to make or change an extension with the workshop open.', command: `claude mcp add --transport http life-console ${origin(req)}/mcp --header "Authorization: Bearer ${token}"`, url: `${origin(req)}/mcp`, token }
+        const planner = form.get('planner') === '1'
+        const token = await auth.replaceApiToken(uid, claudeTokenName(a.machine), planner ? 'extensions planner' : 'extensions')
+        log(`[consent] claude token${a.machine ? ' (machine)' : ''}${planner ? ' with planner' : ''} for ${uid.slice(0, 8)}`)
+        // --scope user: every folder on that machine, not only the one it's run in
+        return { msg: `Run this once in a terminal on ${a.machine || 'the machine'}, then restart Claude Code. ${planner ? 'Claude can use your planner and your extensions.' : 'Claude can use your extension workshop; planner access stays off.'} The token is shown only this once.`, command: `claude mcp add --scope user --transport http life-console ${origin(req)}/mcp --header "Authorization: Bearer ${token}"`, url: `${origin(req)}/mcp`, token }
+      }
+      case 'claude-remove': {
+        const gone = await auth.removeApiToken(uid, claudeTokenName(a.machine))
+        log(`[consent] claude disconnected${a.machine ? ' (machine)' : ''} for ${uid.slice(0, 8)}`)
+        return { msg: gone ? `Disconnected ${a.machine || 'your first connection'}.` : 'It was already disconnected.' }
       }
       case 'dev-test': {
         await live?.ensure?.(uid)
@@ -317,7 +339,7 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
       case 'claude-planner':
       case 'claude-planner-off': {
         const on = a.kind === 'claude-planner'
-        if (!(await auth.setTokenScope(uid, CLAUDE_TOKEN, 'planner', on))) return { msg: 'Connect Claude to the workshop first.' }
+        if (!(await auth.setTokenScope(uid, claudeTokenName(a.machine), 'planner', on))) return { msg: 'Connect Claude first.' }
         log(`[consent] claude planner access ${on ? 'on' : 'off'} for ${uid.slice(0, 8)}`)
         return { msg: on ? 'Claude can now see and change your planner.' : 'Claude can no longer see your planner.' }
       }
