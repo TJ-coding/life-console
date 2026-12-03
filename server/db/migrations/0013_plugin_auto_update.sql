@@ -1,0 +1,1 @@
+ALTER TABLE "plugin_installs" ADD COLUMN "auto_update" boolean DEFAULT false NOT NULL;

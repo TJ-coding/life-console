@@ -36,6 +36,7 @@ const KINDS = {
   install: { title: 'Install an extension', danger: true },
   remove: { title: 'Remove an extension' },
   toggle: { title: 'Switch an extension on or off' },
+  'auto-update': { title: 'Auto-update an extension' },
   token: { title: 'Create an access token', danger: true },
   claude: { title: 'Connect Claude to the workshop' },
   'claude-planner': { title: 'Let Claude see and change your planner', danger: true },
@@ -136,6 +137,21 @@ ${v.changelog ? `<p><b>What's new:</b> ${esc(v.changelog.slice(0, 600))}</p>` : 
       action.pkg = String(q.get('pkg') ?? '')
       if (kind === 'toggle') action.on = q.get('on') === '1'
       details = `<p>${kind === 'remove' ? 'Remove' : action.on ? 'Switch on' : 'Switch off'} <code>${esc(action.pkg)}</code>.</p>${kind === 'remove' ? '<label class="check"><input type="checkbox" name="forget" value="1"> Also delete its data from my planner</label>' : ''}`
+    } else if (kind === 'auto-update') {
+      action.pkg = String(q.get('pkg') ?? '')
+      action.on = q.get('on') === '1'
+      const inst = (await registry.installed(user.id)).find((x) => x.pkg === action.pkg)
+      if (!inst) return { missing: true }
+      const by = action.pkg.split('/')[0]
+      if (action.on) {
+        warning = `New versions of ${inst.title} from ${by} will install without asking you. Like any version, a new one can see and change everything in your planner.`
+        gentle = !!(user.handle && action.pkg.startsWith(`${user.handle}/`))
+        details = `<p>Auto-update <code>${esc(action.pkg)}</code> (now ${esc(inst.version)}).</p>
+<p><b>Still asks you here</b> when a new version wants more than this one has: to talk to other sites, use more of your accounts, replace more of Life Console, or when the automated checks flag something new. Those wait for the Update button.</p>
+<p class="muted">Switch it off any time in Extensions.</p>`
+      } else {
+        details = `<p>Stop auto-updating <code>${esc(action.pkg)}</code>. New versions wait for you to click Update.</p>`
+      }
     } else if (kind === 'token') {
       action.name = String(q.get('name') ?? 'Mac app').slice(0, 60)
       details = `<p>An access token lets the app named <b>${esc(action.name)}</b> read your planner and mark tasks done, without signing in. It replaces that name's previous token.</p>`
@@ -274,6 +290,10 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
       case 'toggle':
         await registry.setEnabled(uid, a.pkg, a.on)
         return { msg: `${a.pkg} is ${a.on ? 'on' : 'off'}.`, added: a.on ? a.pkg : null }
+      case 'auto-update':
+        if (!(await registry.setAutoUpdate(uid, a.pkg, a.on))) throw httpError(404, `${a.pkg} isn't installed`)
+        log(`[consent] ${uid.slice(0, 8)} auto-update ${a.on ? 'on' : 'off'} for ${a.pkg}`)
+        return { msg: a.on ? `${a.pkg} updates automatically.` : `${a.pkg} waits for you to update it.` }
       case 'token': {
         const token = await auth.replaceApiToken(uid, a.name)
         log(`[consent] api token "${a.name}" for ${uid.slice(0, 8)}`)

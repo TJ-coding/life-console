@@ -200,6 +200,9 @@ export const pluginInstalls = pgTable('plugin_installs', {
   packageName: text('package_name').notNull(),
   hash: text('hash').notNull(),
   enabled: boolean('enabled').notNull().default(true),
+  // newer versions install without the trusted page, if they ask for nothing new (registry.mjs autoUpdateHold).
+  // Off by default; switched on per extension, on the trusted page.
+  autoUpdate: boolean('auto_update').notNull().default(false),
   installedAt: created(),
 }, (t) => [primaryKey({ columns: [t.userId, t.packageName] })])
 

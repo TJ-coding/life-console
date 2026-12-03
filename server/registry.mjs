@@ -74,6 +74,27 @@ export function checkCode(code, says = {}) {
   return { blocked, warnings, passed }
 }
 
+/**
+ * Auto-update (switched on per extension, on the trusted page) only takes a newer version that asks for nothing the
+ * person hasn't already agreed to: no new sites, accounts or replacements, and no check warning the current version
+ * didn't have. Returns why it must wait for the person (the normal Update button), or '' if it can go ahead.
+ */
+export function autoUpdateHold(cur, next) {
+  if (cur.pulled) return 'the version you have was pulled from the registry'
+  const a = cur.manifest?.says ?? {}, b = next.manifest?.says ?? {}
+  const added = (key) => (b[key] ?? []).filter((x) => !(a[key] ?? []).includes(x))
+  const sites = added('internet'), accounts = added('connections'), replaces = added('replaces')
+  const was = new Set((cur.checks?.warnings ?? []).map((w) => w.id))
+  const warns = (next.checks?.warnings ?? []).filter((w) => !was.has(w.id))
+  const why = [
+    sites.length && `it now talks to ${sites.join(', ')}`,
+    accounts.length && `it now uses your ${accounts.join(', ')} account${accounts.length === 1 ? '' : 's'}`,
+    replaces.length && `it now replaces ${replaces.join(', ')}`,
+    warns.length && `new check warnings: ${warns.map((w) => w.msg).join('; ')}`,
+  ].filter(Boolean)
+  return why.join('; ')
+}
+
 export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = fetch } = {}) {
   /* ── the upstream registry (REGISTRY_UPSTREAM, e.g. a self-hosted server installing from life-console.dev) ── */
   const upJson = async (p) => {
@@ -426,6 +447,11 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
     return { name, hash, version: v.version }
   }
   async function uninstall(uid, name) { await db.delete(pluginInstalls).where(and(eq(pluginInstalls.userId, uid), eq(pluginInstalls.packageName, name))) }
+  /** Auto-update on or off for one installed extension (only from the trusted page). False if it isn't installed. */
+  async function setAutoUpdate(uid, name, on) {
+    const rows = await db.update(pluginInstalls).set({ autoUpdate: !!on }).where(and(eq(pluginInstalls.userId, uid), eq(pluginInstalls.packageName, name))).returning({ p: pluginInstalls.packageName })
+    return rows.length > 0
+  }
   async function setEnabled(uid, name, enabled) { await db.update(pluginInstalls).set({ enabled: !!enabled }).where(and(eq(pluginInstalls.userId, uid), eq(pluginInstalls.packageName, name))) }
   async function disableAll(uid) { await db.update(pluginInstalls).set({ enabled: false }).where(eq(pluginInstalls.userId, uid)) }
 
@@ -466,10 +492,25 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
         if (pulled) await db.update(pluginVersions).set({ pulled: true, pulledReason: u.pulledReason || 'pulled from the upstream registry' }).where(eq(pluginVersions.hash, r.hash))
       }
     }
-    const vers = await db.select({ hash: pluginVersions.hash, version: pluginVersions.version, pulled: pluginVersions.pulled, pulledReason: pluginVersions.pulledReason, manifest: pluginVersions.manifest, packageName: pluginVersions.packageName })
-      .from(pluginVersions).where(inArray(pluginVersions.hash, rows.map((r) => r.hash)))
-    const byHash = Object.fromEntries(vers.map((v) => [v.hash, v]))
+    const versionsOf = (hashes) => db.select({ hash: pluginVersions.hash, version: pluginVersions.version, pulled: pluginVersions.pulled, pulledReason: pluginVersions.pulledReason, manifest: pluginVersions.manifest, checks: pluginVersions.checks, packageName: pluginVersions.packageName })
+      .from(pluginVersions).where(inArray(pluginVersions.hash, hashes))
+    const byHash = Object.fromEntries((await versionsOf(rows.map((r) => r.hash))).map((v) => [v.hash, v]))
     const latest = await latestVersions(rows.map((r) => r.packageName))
+    // auto-update (switched on per extension): move to the newest version, unless it asks for more than this one
+    const autoFrom = {} // pkg → the version it was on, for "updated automatically" in the console
+    const held = {} // pkg → why the newest version still waits for the person
+    for (const r of rows) {
+      const cur = byHash[r.hash]
+      const l = latest[r.packageName]
+      if (!r.autoUpdate || !cur || !l || l.hash === r.hash) continue
+      const why = autoUpdateHold(cur, l)
+      if (why) { held[r.packageName] = why; continue }
+      await db.update(pluginInstalls).set({ hash: l.hash }).where(and(eq(pluginInstalls.userId, uid), eq(pluginInstalls.packageName, r.packageName), eq(pluginInstalls.hash, r.hash)))
+      log(`[registry] ${uid.slice(0, 8)} auto-updated ${r.packageName} ${cur.version} → ${l.version}`)
+      autoFrom[r.packageName] = cur.version
+      r.hash = l.hash
+    }
+    if (Object.keys(autoFrom).length) for (const v of await versionsOf(rows.filter((r) => autoFrom[r.packageName]).map((r) => r.hash))) byHash[v.hash] = v
     const pkgs = await db.select().from(pluginPackages).where(inArray(pluginPackages.name, rows.map((r) => r.packageName)))
     const pkgBy = Object.fromEntries(pkgs.map((p) => [p.name, p]))
     const lk = await likesFor(rows.map((r) => r.packageName), { id: uid })
@@ -482,11 +523,12 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
         description: pkgBy[r.packageName]?.description ?? '', mine: pkgBy[r.packageName]?.ownerId === uid, visibility: pkgBy[r.packageName]?.visibility ?? 'private',
         downloads: pkgBy[r.packageName]?.downloads ?? 0, likes: lk.n[r.packageName] ?? 0, liked: lk.mine.has(r.packageName), upstream: !!pkgBy[r.packageName]?.upstream, forkedFrom: pkgBy[r.packageName]?.forkedFrom ?? null,
         enabled: r.enabled && !!v && !v.pulled, pulled: !!v?.pulled, pulledReason: v?.pulledReason ?? '', says: v?.manifest?.says ?? {}, agents: v?.manifest?.agents ?? '', brief: v?.manifest?.brief ?? null,
-        update: l && l.hash !== r.hash ? { version: l.version, hash: l.hash, changelog: l.changelog } : null,
+        update: l && l.hash !== r.hash ? { version: l.version, hash: l.hash, changelog: l.changelog, ...(held[r.packageName] ? { held: held[r.packageName] } : {}) } : null,
+        autoUpdate: !!r.autoUpdate, ...(autoFrom[r.packageName] ? { autoUpdatedFrom: autoFrom[r.packageName] } : {}),
         preload: pre[r.hash] ?? [],
       }
     })
   }
 
-  return { setHandle, publish, list, one, version, publicVersion, report, like, details, propose, proposals, decline, pull, install, uninstall, setEnabled, disableAll, installed }
+  return { setHandle, publish, list, one, version, publicVersion, report, like, details, propose, proposals, decline, pull, install, uninstall, setEnabled, setAutoUpdate, disableAll, installed }
 }

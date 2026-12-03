@@ -92,6 +92,13 @@
       "when": 1796252092756,
       "tag": "0012_ext_files",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796256180690,
+      "tag": "0013_plugin_auto_update",
+      "breakpoints": true
     }
   ]
 }

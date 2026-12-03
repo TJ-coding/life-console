@@ -87,6 +87,9 @@ export async function loadPlugins() {
   if (!got.list) { plugins.status = got.status; return }
   let list = got.list
   plugins.installed = list
+  // auto-update (switched on per extension on the trusted page) moved these to a newer version just now: say so
+  const auto = list.filter((p) => p.autoUpdatedFrom)
+  if (auto.length) import('../store.js').then(({ toast }) => toast(auto.length === 1 ? `${auto[0].title} updated automatically: ${auto[0].autoUpdatedFrom} → ${auto[0].version}` : `${auto.length} extensions updated automatically`), () => {})
   // a live test (consented on the trusted page): the workshop's draft runs too, in place of the installed version
   // it edits. Never in safe mode. Its code comes from the server only while the test is on and passes the checks.
   plugins.dev = null

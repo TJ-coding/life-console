@@ -61,6 +61,8 @@ function stateOf(p) {
 }
 const attention = computed(() => installed.value.filter((p) => p.pulled || plugins.failed[p.pkg]).length)
 const updates = computed(() => installed.value.filter((p) => p.update && !p.pulled).length)
+/** Auto-update is off by default; each extension is switched on (or off) on the trusted page. */
+const autoUrl = (p) => trustUrl('auto-update', { pkg: p.pkg, on: p.autoUpdate ? '0' : '1' })
 const canConnect = computed(() => !!newConn.value.name.trim() && !!newConn.value.site.trim())
 const keyOf = (p) => p.pkg ?? p.name
 const isMine = (p) => p.mine ?? mine(p)
@@ -114,6 +116,7 @@ function addKey() { if (canConnect.value) location.href = trustUrl('vault-save',
           <div class="grow">
             <div class="ext-name"><b>{{ p.title }}</b> <span class="mono tiny muted">{{ p.version }}</span><span v-if="p.mine" class="tiny upper muted"> · yours, {{ listing(p) }}</span><span v-if="p.forkedFrom" class="tiny muted"> · your copy of {{ p.forkedFrom }}</span><span v-if="sentFrom(p.pkg)" class="tiny muted"> · suggested to its author: {{ sentFrom(p.pkg).status }}</span><span v-if="incomingFor(p.pkg).length" class="tiny info"> · {{ incomingFor(p.pkg).length }} suggestion{{ incomingFor(p.pkg).length === 1 ? '' : 's' }}</span></div>
             <p v-if="p.description" class="small muted desc">{{ p.description }}</p>
+            <p v-if="p.autoUpdate && p.update?.held && !p.pulled" class="small warn">Not updated automatically: {{ p.update.held }}. Check it, then Update.</p>
             <p v-if="stateOf(p)" class="small" :class="stateOf(p).tone">{{ stateOf(p).text }}</p>
             <div v-else-if="whereShown(p.pkg).length" class="shows row wrap"><span class="tiny upper muted">Shows on</span><router-link v-for="w in whereShown(p.pkg)" :key="w.label" class="btn sm" :to="w.path">{{ w.label }}<span class="icon sm" aria-hidden="true">arrow_outward</span></router-link></div>
             <p v-else-if="plugins.status === 'ready'" class="small muted">Runs in the background</p>
@@ -144,6 +147,7 @@ function addKey() { if (canConnect.value) location.href = trustUrl('vault-save',
             <button v-if="settingsOf(p.pkg)" class="btn" :class="{ active: open[p.pkg] }" :aria-expanded="!!open[p.pkg]" @click="open[p.pkg] = !open[p.pkg]"><span class="icon sm" aria-hidden="true">tune</span>Settings</button>
             <button v-if="p.mine && !p.upstream" class="btn" :class="{ active: editing?.key === p.pkg }" :aria-expanded="editing?.key === p.pkg" @click="openDetails(p)"><span class="icon sm" aria-hidden="true">edit_note</span>Details</button>
             <router-link v-if="!p.mine && !p.upstream" class="btn" :to="forkLink(p.pkg)" title="Change it for yourself: you get your own copy"><span class="icon sm" aria-hidden="true">edit</span>Edit</router-link>
+            <a v-if="!p.pulled" class="btn" :class="{ active: p.autoUpdate }" :href="autoUrl(p)" :aria-pressed="!!p.autoUpdate" :title="p.autoUpdate ? 'New versions install by themselves, unless they ask for more access. Click to stop.' : 'Install new versions by themselves, unless they ask for more access'"><span class="icon sm" aria-hidden="true">{{ p.autoUpdate ? 'autorenew' : 'sync_disabled' }}</span>Auto-update {{ p.autoUpdate ? 'on' : 'off' }}</a>
             <a v-if="!p.pulled" class="btn" :href="trustUrl('toggle', { pkg: p.pkg, on: p.enabled ? '0' : '1' })">{{ p.enabled ? 'Switch off' : 'Switch on' }}</a>
             <a class="btn danger-ghost icon-only" :href="trustUrl('remove', { pkg: p.pkg })" :aria-label="`Remove ${p.title}`" title="Remove"><span class="icon sm" aria-hidden="true">delete</span></a>
           </div>

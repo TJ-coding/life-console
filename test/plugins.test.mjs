@@ -8,7 +8,7 @@ import pg from 'pg'
 import { loadConfig } from '../server/config.mjs'
 import { connect, runMigrations } from '../server/db/index.mjs'
 import { createApp } from '../server/app.mjs'
-import { checkCode } from '../server/registry.mjs'
+import { checkCode, autoUpdateHold } from '../server/registry.mjs'
 import { isPrivateAddress } from '../server/vault.mjs'
 
 const ADMIN_URL = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL
@@ -199,6 +199,71 @@ test('consent: enable Public plugins, install from the registry, load, update, t
   const rm = await confirm(bob, 'do=remove&pkg=alice/habits', { forget: '1' })
   assert.match(rm.text, /forget=alice%2Fhabits/, 'the console is told to delete its data')
   assert.equal((await bob('GET', '/api/plugins/installed')).body.plugins.length, 0)
+})
+
+test('auto-update: what a new version may do without asking', () => {
+  const v = (says = {}, warnings = []) => ({ manifest: { says }, checks: { warnings } })
+  assert.equal(autoUpdateHold(v({ internet: ['a.test'] }), v({ internet: ['a.test'] })), '', 'nothing new: goes ahead')
+  assert.equal(autoUpdateHold(v({ internet: ['a.test', 'b.test'] }), v({ internet: ['a.test'] })), '', 'asking for less is fine')
+  assert.match(autoUpdateHold(v(), v({ internet: ['b.test'] })), /talks to b\.test/)
+  assert.match(autoUpdateHold(v(), v({ connections: ['strava'] })), /strava account/)
+  assert.match(autoUpdateHold(v(), v({ replaces: ['core.today'] })), /replaces core\.today/)
+  assert.match(autoUpdateHold(v(), v({}, [{ id: 'data-door', msg: 'reaches the planner' }])), /new check warnings: reaches the planner/)
+  assert.equal(autoUpdateHold(v({}, [{ id: 'size', msg: 'large' }]), v({}, [{ id: 'size', msg: 'large' }])), '', 'a warning you already accepted')
+  assert.match(autoUpdateHold({ ...v(), pulled: true }, v()), /pulled/)
+})
+
+test('auto-update: off by default, switched on per extension on the trusted page, never for more access', async () => {
+  const dan = client()
+  await dan('POST', '/api/auth/signup', { email: 'dan@x.test', password: 'pw-dan-12345' }, OWN_IP)
+  const pub = (version, extra = {}) => alice('POST', '/api/registry/publish', { name: 'alice/water', version, code: CODE.replace("'Habits'", `'Water ${version}'`), visibility: 'public', ...extra })
+  const v1 = await pub('1.0.0')
+  await confirm(dan, `do=install&pkg=alice/water&hash=${v1.body.hash}`)
+  const mine = async () => (await dan('GET', '/api/plugins/installed')).body.plugins.find((p) => p.pkg === 'alice/water')
+  assert.equal((await mine()).autoUpdate, false, 'off by default')
+  await pub('1.1.0')
+  assert.equal((await mine()).version, '1.0.0', 'off: a new version waits for Update')
+  assert.equal((await mine()).update.version, '1.1.0')
+
+  // only from the trusted page, and only for something installed
+  assert.equal((await dan('GET', '/trust?do=auto-update&pkg=alice/water&on=1')).status, 403, 'an extension can\'t fetch() it')
+  assert.match((await dan('GET', '/trust?do=auto-update&pkg=alice/nothing&on=1', undefined, NAV)).text, /isn't available/)
+  const page = await dan('GET', '/trust?do=auto-update&pkg=alice/water&on=1', undefined, NAV)
+  assert.match(page.text, /will install without asking you/)
+  assert.match(page.text, /Still asks you here/)
+  const on = await confirm(dan, 'do=auto-update&pkg=alice/water&on=1')
+  assert.match(on.text, /alice\/water updates automatically/)
+
+  // on: the next look at the list moves it to the newest version, and says so once
+  const got = await mine()
+  assert.equal(got.autoUpdate, true)
+  assert.equal(got.version, '1.1.0')
+  assert.equal(got.autoUpdatedFrom, '1.0.0', 'the console tells them')
+  assert.equal(got.update, null)
+  assert.equal((await mine()).autoUpdatedFrom, undefined, 'said once')
+  assert.equal((await alice('GET', '/api/plugins/installed')).body.plugins.length, 0, 'only dan\'s install changed')
+  await pub('1.2.0')
+  assert.equal((await mine()).version, '1.2.0', 'and keeps doing it')
+
+  // a version that asks for more waits for the person, with the reason
+  const v3 = await pub('2.0.0', { code: CODE.replace("'Habits'", "'Water 2'").replace('mount(el, lc) {', "mount(el, lc) { lc.net.get('https://api.weather.test/x');"), manifest: { says: { internet: ['api.weather.test'] } } })
+  const held = await mine()
+  assert.equal(held.version, '1.2.0', 'not updated')
+  assert.equal(held.update.version, '2.0.0')
+  assert.match(held.update.held, /talks to api\.weather\.test/)
+  await confirm(dan, `do=install&pkg=alice/water&hash=${v3.body.hash}`)
+  assert.equal((await mine()).version, '2.0.0', 'their click updates it')
+  assert.equal((await mine()).autoUpdate, true, 'and auto-update stays on')
+
+  // switched off again: back to waiting
+  await confirm(dan, 'do=auto-update&pkg=alice/water&on=0')
+  await pub('2.0.1', { code: CODE.replace("'Habits'", "'Water 2.0.1'").replace('mount(el, lc) {', "mount(el, lc) { lc.net.get('https://api.weather.test/x');"), manifest: { says: { internet: ['api.weather.test'] } } })
+  assert.equal((await mine()).version, '2.0.0')
+  assert.equal((await mine()).update.held, undefined, 'off: an ordinary update')
+  // removing and installing again starts with it off
+  await confirm(dan, 'do=remove&pkg=alice/water')
+  await confirm(dan, `do=install&pkg=alice/water&hash=${v1.body.hash}`)
+  assert.equal((await mine()).autoUpdate, false)
 })
 
 test('registry: likes, installs counted once, and the owner edits the listing or takes it out', async () => {
