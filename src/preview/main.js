@@ -105,7 +105,7 @@ async function run({ code, files, name }) {
   if (!parts.length) out.innerHTML = '<p style="color:var(--muted)">This extension has no pages, slots or settings to show.</p>'
   const summary = {
     title: manifest.title ?? '', description: manifest.description ?? '', icon: manifest.icon ?? 'extension', sdk: manifest.sdk ?? 1,
-    says: { internet: manifest.says?.internet ?? [], connections: manifest.says?.connections ?? [] }, replaces: manifest.replaces ?? [],
+    says: { internet: manifest.says?.internet ?? [], connections: manifest.says?.connections ?? [], ...(manifest.says?.reads?.length ? { reads: manifest.says.reads } : {}) }, replaces: manifest.replaces ?? [],
     types: vocabOf(pkg, manifest).types.map((t) => t.type), pages: (manifest.pages ?? []).length, pageTitles: (manifest.pages ?? []).map((p) => p.title ?? manifest.title ?? ''), slots: Object.keys(manifest.slots ?? {}),
   }
   // looks: fixed colours break the light or dark theme (a hint, not an error)

@@ -43,12 +43,29 @@ export const LINKS = [
   { id: L.answers, kindOf: 'serves', desc: 'A claim (a contribution) answers a paper question' },
   { id: L.cites, kindOf: 'relatedTo', desc: 'A gap cites the prior work that leaves it' },
 ]
-export const G_KIND = { method: 'No method', evaluation: 'No evaluation', confounded: 'Confounded', setting: 'Untested setting' }
+export const G_KIND = { method: 'No method', evaluation: 'No evaluation', confounded: 'Confounded', setting: 'Untested setting', sampling: 'Observed time points', scale: 'High-dimensional data' }
 export const Q_ROLE = { primary: 'Primary', secondary: 'Secondary' }
 export const Q_STATUS = { open: 'Open', partial: 'Partial', answered: 'Answered', dropped: 'Dropped' }
 const Q_LIVE = ['open', 'partial', 'answered']
 export const P_STATUS = { outline: 'Outline', drafting: 'Drafting', review: 'Internal review', submitted: 'Submitted', rebuttal: 'Rebuttal', accepted: 'Accepted', rejected: 'Rejected', camera: 'Camera-ready' }
-export const S_KIND = { intro: 'Introduction', related: 'Related work', method: 'Method', setup: 'Setup', results: 'Results', analysis: 'Analysis', limitations: 'Limitations', appendix: 'Appendix' }
+export const S_KIND = { intro: 'Introduction', related: 'Related work', method: 'Method', setup: 'Setup', results: 'Results', analysis: 'Analysis', discussion: 'Discussion', limitations: 'Limitations', conclusion: 'Conclusion', appendix: 'Appendix' }
+/**
+ * IMRaD: the parts a paper's sections fall into, by their kind. A section with no kind sits in the part of the
+ * section before it (the first one in the Introduction). The appendix is shown only when there is one.
+ */
+export const IMRAD = [
+  { id: 'I', name: 'Introduction', kinds: ['intro', 'related'] },
+  { id: 'M', name: 'Methods', kinds: ['method', 'setup'] },
+  { id: 'R', name: 'Results', kinds: ['results', 'analysis'] },
+  { id: 'D', name: 'Discussion', kinds: ['discussion', 'limitations', 'conclusion'] },
+  { id: 'A', name: 'Appendix', kinds: ['appendix'], optional: true },
+]
+/** Swales' CARS model of an introduction: the three moves the Story is built on. */
+export const CARS = [
+  { n: 1, name: 'Establish the territory', what: 'why the topic matters, and the problem' },
+  { n: 2, name: 'Establish a niche', what: 'the gaps prior work leaves' },
+  { n: 3, name: 'Occupy the niche', what: 'the questions this paper asks, its answers and contributions' },
+]
 export const ROLES = { contribution: 'Contribution', main: 'Main', supporting: 'Supporting', motivation: 'Motivation', limitation: 'Limitation', future: 'Future work' }
 export const STRENGTH = { shows: 'shows', suggests: 'suggests', consistent: 'is consistent with' }
 export const C_STATUS = { draft: 'Draft', backed: 'Backed', weak: 'Weak', contested: 'Contested', cut: 'Cut' }
@@ -100,6 +117,17 @@ export function makeModel(lc) {
     gaps: (paperRef) => childrenOf(T.gap, paperRef),
     questions: (paperRef) => childrenOf(T.question, paperRef),
     /** Every claim of a paper, in section order, with its section. */
+    /** The paper's sections grouped by IMRaD part: [{ part, sections }] in IMRaD order (empty parts kept, the appendix only if used). */
+    imrad(paperRef) {
+      const groups = IMRAD.map((part) => ({ part, sections: [] }))
+      let last = 0
+      for (const s of m.sections(paperRef)) {
+        const i = IMRAD.findIndex((x) => x.kinds.includes(s.kind))
+        if (i >= 0) last = i
+        groups[i >= 0 ? i : last].sections.push(s)
+      }
+      return groups.filter((g) => !g.part.optional || g.sections.length)
+    },
     allClaims: (paperRef) => m.sections(paperRef).flatMap((s) => m.claims(s.ref).map((c) => ({ c, s }))),
     allExhibits: (paperRef) => m.sections(paperRef).flatMap((s) => m.exhibits(s.ref).map((e) => ({ e, s }))),
     paperOf(r) {
@@ -327,7 +355,7 @@ export function makeModel(lc) {
       return g
     },
     addQuestion(paperRef, title, f = {}) {
-      const q = d.create(T.question, { title, role: m.questions(paperRef).length ? 'secondary' : 'primary', answer: '', status: 'open', order: nextOrder(m.questions(paperRef)), ...f })
+      const q = d.create(T.question, { title, label: '', role: m.questions(paperRef).length ? 'secondary' : 'primary', answer: '', status: 'open', order: nextOrder(m.questions(paperRef)), ...f })
       d.relate(q.ref, 'partOf', paperRef)
       return q
     },
@@ -401,7 +429,13 @@ export function makeModel(lc) {
     addSection(paperRef, title, kind = '') {
       const s = d.create(T.section, { title, kind, order: nextOrder(m.sections(paperRef)) })
       d.relate(s.ref, 'partOf', paperRef)
-      return s
+      // with a kind, it goes at the end of its IMRaD part (a Methods section before the Results), not last
+      const at = IMRAD.findIndex((x) => x.kinds.includes(kind))
+      if (at >= 0) {
+        const after = m.imrad(paperRef).filter((g) => IMRAD.indexOf(g.part) > at).flatMap((g) => g.sections).filter((x) => x.ref !== s.ref)
+        if (after.length) m.reorder(get(s.ref), after[0].ref)
+      }
+      return get(s.ref) ?? s
     },
     addClaim(sectionRef, statement, f = {}) {
       const c = d.create(T.claim, { title: statement.slice(0, 80), statement, role: 'main', strength: 'suggests', status: 'draft', ci: '', order: nextOrder(m.claims(sectionRef)), ...f })

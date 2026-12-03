@@ -31,9 +31,9 @@ evidence yet isn't flagged, so an early outline isn't a wall of warnings.
 | Record | Fields | Links |
 |---|---|---|
 | `paper.Paper` | title, status (outline · drafting · review · submitted · rebuttal · accepted · rejected · camera), venue, problem, aim, gap and motivation (older free text: prefer Gap records), pages, maxMain (main-text exhibit budget), goal (a plan goal no), due (writing date), rules | serves core.Plan; about lab.Project |
-| `paper.Gap` | title (the gap, one sentence), kind (method · evaluation · confounded · setting), cites (citation keys) | partOf Paper |
-| `paper.Question` | title (the question), role (primary · secondary), answer (one sentence), status (open · partial · answered · dropped) | partOf Paper; closes Gap; about lab.Question; a contribution (or a main claim) answers it |
-| `paper.Section` | title, kind (intro · related · method · setup · results · analysis · limitations · appendix) | partOf Paper |
+| `paper.Gap` | label (≤ 7 words, shown on the overview), title (the gap, one sentence, as in the paper), kind (method · evaluation · confounded · setting), cites (citation keys) | partOf Paper |
+| `paper.Question` | label (≤ 7 words, shown on the overview), title (the question in full), role (primary · secondary), verdict (Yes · Partly · Mixed · No), answer (one sentence), status (open · partial · answered · dropped) | partOf Paper; closes Gap; about lab.Question; a contribution (or a main claim) answers it |
+| `paper.Section` | title, kind (intro · related · method · setup · results · analysis · discussion · limitations · conclusion · appendix; the IMRaD part follows from it) | partOf Paper |
 | `paper.Claim` | title, statement, role (contribution · main · supporting · motivation · limitation · future), strength (shows · suggests · consistent), status (draft · backed · weak · contested · cut), ci | partOf Section; lab Evidence/Experiment supports / contradicts it; a lab Experiment blocks it (the claim needs it); about lab.Question; a main claim serves a contribution; answers Question |
 | `paper.Objection` | title (what a reviewer will say), answer, status (open · answered · conceded) | partOf Claim |
 | `paper.Exhibit` | title (caption), kind (figure · table), placement (main · appendix), label | partOf Section; about lab.Evidence |
@@ -48,10 +48,17 @@ them short (`link: 'closes'`).
 
 ## The page (/m/paper)
 
-- **Story** (the default): the gaps (kind, what they cite, which question closes each), the questions in the order
-  the paper answers them (role, status, answer, the gaps each closes, the lab questions it draws on, the claims that
-  answer it, planned ones marked), the claims that answer no question, the story's checks and the lab questions not
-  in this paper.
+- **Overview** (the default): one page, the argument on top and the structure below.
+  - **The abstract**, built on Swales' CARS model: (1) establish the territory (why it matters, the problem), (2)
+    establish a niche (the gaps, one line each), (3) occupy the niche (the questions, each with its answer). A check
+    is a coloured edge and a "!" (the sentence in the tooltip). **▸ Full story** unfolds it into cards: the gaps'
+    kinds and the claims that answer each question.
+  - **Structure, by IMRaD**: **Outline** (the default) or **Graph**, a top-down knowledge graph (paper → Introduction, Methods, Results,
+    Discussion → sections → claims and figures → objections; dashed arcs where a main claim serves a contribution),
+    the Outline being the same tree folded into a list that reads like the paper (▾ folds a branch). A section's IMRaD
+    part comes from its kind (one with no kind sits with the section before it); a part with no section yet shows
+    faint, and clicking it adds one of that kind in the right place.
+  - Clicking any line or node opens it in the side panel, with every field and link.
 - **Argument**: the outline on the left, the selected claim in the middle (statement, the lab results it rests on as
   thumbnails with outcome and caveat, strength and status, the status its evidence points to, objections), and the
   risks on the right.

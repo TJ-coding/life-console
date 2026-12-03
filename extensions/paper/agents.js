@@ -6,23 +6,26 @@ The paper holds the argument; the lab holds the evidence, the strategy plan the 
 Start with extension_brief: labels P-01 (paper), G1 (gap), Q1 (question), S4 (section), C4.1 (claim), O4.1.1
 (objection), S4 Figure 1 (exhibit), each with a #id that never changes. Lab records are refs with the lab's prefix: 'lab:EX1a.1',
 'lab:EX1.2 Figure 1', 'lab:#e02e' (the lab's extension_brief shows them).
-- paper.Paper {title, status: outline|drafting|review|submitted|rebuttal|accepted|rejected|camera, venue?, problem?
-    (what's wrong in the world, 1-2 sentences), aim?, gap?, motivation? (older free text: prefer Gap records), pages? (page limit), maxMain? (main-text exhibit budget, a number),
+- paper.Paper {title, status: outline|drafting|review|submitted|rebuttal|accepted|rejected|camera, venue?, problemLabel?
+    (≤ 7 words), problemPoints (2-4 bullets, one per line: why it matters → what's wrong → what it costs), problem?
+    (what's wrong in the world, 1-2 sentences), motivation? (why it matters, one sentence), aim?, gap? (old: use Gaps), pages? (page limit), maxMain? (main-text exhibit budget, a number),
     goal? (the strategy plan goal or milestone no that gives the writing date, e.g. 'P-W-ACL': the brief reads its
     date from the plan), due? YYYY-MM-DD (the writing date when there's no goal), rules? (project rules, e.g. 'every results table reports
     persistence and the 3-year mean'), order}
     links: Paper serves core.Plan/SP-01; Paper about lab:RP-01 (the lab project it draws on)
 The story, top-down (write it first; it is the spine, sections are where each piece is told):
-- paper.Gap {title (what prior work doesn't do, one sentence), kind: method|evaluation|confounded|setting, cites
+A gap or question has three forms, always fill all three: label (≤ 7 words), points (the logic as short bullets, one
+per line; the overview shows the label over them) and title (the full sentence, as it reads in the paper).
+- paper.Gap {label, points (2-4: what prior work does → what it leaves out → why it matters), title, kind: method|evaluation|confounded|setting|sampling|scale, cites
     (the prior work that leaves it: citation keys, 'hamilton2016; rosin2022'), order}; partOf Paper
-- paper.Question {title (the paper's question), role: primary|secondary, answer (the paper's answer, one sentence),
+- paper.Question {label, points (1-3: what is asked, under which conditions), title, role:
+    primary|secondary, verdict (one or two words: Yes|Partly|Mixed|No), answer (the paper's answer, one sentence),
     status: open|partial|answered|dropped, order}; partOf Paper; {from:'Q1', link:'closes', to:'G1'}; the lab
     questions it draws on {from:'Q1', link:'about', to:'lab:RQ1a'}. A contribution answers it: {from:'C1.1',
-    link:'answers', to:'Q1'}; main claims serve the contribution (or answer a question themselves). A question with
-    a lab question in one call: [{op:'create', in:'lab', type:'Question', as:'rq', fields:{…}}, {op:'link', in:'lab',
-    from:'$rq', link:'partOf', to:'RQ1'}, {op:'link', from:'Q2', link:'about', to:'$rq'}]. Claims under an open
-    question are planned: no evidence yet isn't flagged. Order the questions as their answers come in Results.
-- paper.Section {title, kind: intro|related|method|setup|results|analysis|limitations|appendix, order}; partOf Paper
+    link:'answers', to:'Q1'}; main claims serve the contribution (or answer a question themselves). Order the questions as their answers come in Results.
+- paper.Section {title, kind: intro|related|method|setup|results|analysis|discussion|limitations|conclusion|appendix,
+    order}; partOf Paper. Give every section a kind: the page groups them by IMRaD from it. The story
+    follows Swales' CARS moves: 1 territory (problem), 2 niche (gaps), 3 occupying it (questions, answers).
 - paper.Claim {title (a short name), statement (one sentence, as it would read in the paper), role:
     contribution|main|supporting|motivation|limitation|future, strength: shows|suggests|consistent (is consistent
     with), status: draft|backed|weak|contested|cut, ci? (the CI behind a "shows", e.g. '[0.8, 2.1] pp'), order}
@@ -39,9 +42,8 @@ The story, top-down (write it first; it is the spine, sections are where each pi
     partOf Section; Exhibit about lab:<the result>. The page's exhibit board does this by drag and drop.
 Say why a link holds with note: {op:'link', from:'lab:EX1c.1', link:'contradicts', to:'C4.2', note:'no gain over its own
 b0 in JS'} (linking again with a note replaces it). A link to a deleted lab record: unlink it by the record's old
-#id (the brief shows "was #e837"), or {op:'clear_broken', ref:'C4.1'}. A new lab record and its link in one call:
-ops with in:'lab' act in the lab, e.g. [{op:'create', in:'lab', type:'Experiment', as:'x', fields:{…}},
-{op:'link', in:'lab', from:'$x', link:'partOf', to:'RQ1b'}, {op:'link', from:'$x', link:'blocks', to:'C4.2'}].
+#id (the brief shows "was #e837"), or {op:'clear_broken', ref:'C4.1'}. Ops with in:'lab' act in the lab in the same call
+(create a lab experiment as:'x' and link '$x' blocks C4.2 at once).
 A claim with its place and evidence in one call (atomic):
   [{op:'create', type:'Claim', as:'c', fields:{title:'Dynamics beat no-dynamics', statement:'…', role:'main',
     strength:'suggests', status:'draft', order:2}}, {op:'link', from:'$c', link:'partOf', to:'S4'},
@@ -52,8 +54,7 @@ questions answered out of order), claims with no evidence, backed only by inconc
 results, contradicted and not addressed, "shows" too strong or with no CI, a contribution with no main claim behind
 it, lab records that changed since they were linked (look, then link again to mark it checked) or were deleted, a
 needed experiment not done or not due before the writing date, exhibits over the budget, no Limitations section.
-A LaTeX or Markdown skeleton (claims as topic sentences, exhibits as \\includegraphics of the lab files) is on the
-page (Export). Only the fields listed here are kept. Never invent results, numbers or CIs: take them from the lab.`
+Only the fields listed here are kept. Never invent results, numbers or CIs: take them from the lab.`
 
 const OPEN = ['draft', 'backed', 'weak', 'contested']
 const RUNS = ['idea', 'planned', 'running', 'waiting', 'analysing'] // a lab experiment not finished (a result: its experiment's)
@@ -76,15 +77,15 @@ export const BRIEF = {
         { title: 'Contributions', type: 'paper.Claim', where: { role: 'contribution', status: ['draft', 'backed', 'weak', 'contested'] } },
         { title: 'Exhibits', type: 'paper.Exhibit', by: 'placement', values: ['main', 'appendix'], max: 'maxMain' },
       ],
-      fields: { venue: 'venue', problem: 'problem', aim: 'aim', gap: 'gap', motivation: 'motivation', goal: 'plan goal', pages: 'page limit', maxMain: 'main exhibit budget', rules: 'project rules' },
+      fields: { venue: 'venue', problemLabel: 'problem label', problem: 'problem', aim: 'aim', gap: 'gap', motivation: 'motivation', goal: 'plan goal', pages: 'page limit', maxMain: 'main exhibit budget', rules: 'project rules' },
     },
     { type: 'paper.Section', prefix: 'S', title: 'sections', fields: { kind: 'kind' } },
     { type: 'paper.Claim', prefix: 'C', title: 'claims', status: 'status', closed: ['cut'], fields: { statement: 'statement', role: 'role', strength: 'strength', ci: 'CI' }, watch: ['statement', 'status', 'strength'] },
     { type: 'paper.Objection', prefix: 'O', title: 'objections', status: 'status', closed: ['answered', 'conceded'], fields: { answer: 'answer' } },
   ],
   sides: [
-    { type: 'paper.Gap', prefix: 'G', title: 'gaps', fields: { kind: 'kind', cites: 'cites' } },
-    { type: 'paper.Question', prefix: 'Q', title: 'questions', status: 'status', closed: ['dropped'], tag: 'role', fields: { role: 'role', answer: 'answer' }, show: ['answer'], watch: ['title', 'answer', 'status'] },
+    { type: 'paper.Gap', prefix: 'G', title: 'gaps', fields: { label: 'label', points: 'points', kind: 'kind', cites: 'cites' } },
+    { type: 'paper.Question', prefix: 'Q', title: 'questions', status: 'status', closed: ['dropped'], tag: 'role', fields: { label: 'label', points: 'points', role: 'role', verdict: 'verdict', answer: 'answer' }, show: ['answer'], watch: ['title', 'answer', 'status'] },
   ],
   results: { type: 'paper.Exhibit', caption: 'title', kind: 'kind', number: ['figure', 'table'], label: 'label', extra: ['placement'] },
   strict: true,

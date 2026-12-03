@@ -13,7 +13,7 @@
 //
 // Questions, in order (docs/DESIGN.md): is the argument defensible today? what is weak or missing, and what has to
 // be run before the writing date? Plain DOM, events delegated, as the lab's page.
-import { makeModel, P_STATUS, S_KIND, ROLES, STRENGTH, C_STATUS, O_STATUS, NEEDS_EVIDENCE, LAB, T, G_KIND, Q_ROLE, Q_STATUS, todayISO, daysTo, changedSince } from './model.js'
+import { makeModel, IMRAD, CARS, P_STATUS, S_KIND, ROLES, STRENGTH, C_STATUS, O_STATUS, NEEDS_EVIDENCE, LAB, T, G_KIND, Q_ROLE, Q_STATUS, todayISO, daysTo, changedSince } from './model.js'
 import { skeleton } from './export.js'
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -53,7 +53,7 @@ export const STYLES = `
 .pp .tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; font: inherit; font-size: 14px; }
 .pp .tab:hover { color: var(--text); } .pp .tab.on { color: var(--text); border-bottom-color: var(--accent); } .pp .tab.add { color: var(--accent); }
 .pp .tab input { width: 240px; }
-.pp .hd { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.pp .hd { display: flex; flex-direction: column; gap: 6px; padding-bottom: 4px; }
 .pp .hd .row1 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pp .hd h1 { margin: 0; font-size: 18px; font-weight: 700; white-space: nowrap; }
 .pp .hd .title-in { font-size: 18px; font-weight: 700; flex: 0 1 480px; }
@@ -164,6 +164,173 @@ export const STYLES = `
 .pp .tlhd { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; padding-top: 8px; }
 .pp .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-family: var(--mono, monospace); }
 .pp .details { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; padding: 12px; }
+/* Story table, Map graph, side panel */
+.pp .work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.pp .work.with-side { grid-template-columns: minmax(0, 1fr) 440px; }
+.pp .canvas { padding: 14px 16px 18px; background-image: radial-gradient(var(--border) 1px, transparent 1px); background-size: 16px 16px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.pp .lane { font-size: 11px; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; text-decoration: underline dotted; text-underline-offset: 3px; margin-top: 10px; }
+.pp .cst { font-size: 12px; color: var(--muted); } .pp .cst.st-backed { color: var(--accent); } .pp .cst.st-weak, .pp .cst.st-contested { color: var(--warn); }
+.pp .addx-in { font-size: 12.5px; max-width: 420px; width: 100%; box-sizing: border-box; }
+.pp .side { position: sticky; top: 8px; max-height: calc(100vh - 140px); overflow: auto; }
+.pp .side .body { padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.pp .side .title-in { font-size: 15px; font-weight: 600; width: 100%; box-sizing: border-box; resize: vertical; }
+.pp .side .f textarea.ghost { min-height: 0; overflow: hidden; resize: none; field-sizing: content; font-size: 14px; line-height: 1.5; }
+.pp .side .details { padding: 0; grid-template-columns: 1fr 1fr; }
+.pp .side .r { display: flex; gap: 6px; align-items: center; }
+.pp .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pp .seg { flex-wrap: wrap; }
+.pp .probline { display: flex; align-items: center; gap: 10px; padding: 10px 12px 2px; font-size: 14px; }
+.pp .probline input { flex: 1; font-size: 14px; }
+.pp .lbl { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: 11px; white-space: nowrap; }
+.pp .th3 { display: flex; align-items: center; gap: 8px; padding: 14px 12px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+.pp .rowno { border: 0; background: none; padding: 2px 0; cursor: pointer; font-size: 12.5px; color: var(--accent); }
+.pp .rowno:hover { text-decoration: underline; }
+.pp .cno { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 2px; font: 11px var(--mono, monospace); padding: 0 4px; margin: 1px 3px 1px 0; cursor: pointer; display: inline-flex; gap: 3px; align-items: center; }
+.pp .cno:hover { border-color: var(--muted); }
+.pp .cno.st-backed { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.pp .cno.st-weak, .pp .cno.st-contested { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
+.pp .cst { font-size: 11px; color: var(--muted); } .pp .cst.st-backed { color: var(--accent); } .pp .cst.st-weak, .pp .cst.st-contested { color: var(--warn); }
+.pp .gwrap { overflow: auto; max-height: calc(100vh - 220px); }
+.pp .gsvg { display: block; margin: 0 auto; }
+.pp .gsvg .lane-t { font: 600 11px var(--mono, monospace); letter-spacing: .08em; fill: var(--muted); }
+.pp .gn { cursor: pointer; outline: none; }
+.pp .gn .box { fill: var(--surface); stroke: var(--border); }
+.pp .gn:hover .box, .pp .gn:focus-visible .box { stroke: var(--muted); }
+.pp .gn.sel .box { stroke: var(--info); stroke-width: 2; fill: color-mix(in srgb, var(--info) 14%, var(--surface)); }
+.pp .gn .edge { fill: var(--border); }
+.pp .gn.k-paper .box { stroke: var(--accent); } .pp .gn.k-paper .edge { fill: var(--accent); }
+.pp .gn.k-sec .edge { fill: var(--info); }
+.pp .gn.st-backed .edge { fill: var(--accent); }
+.pp .gn.k-ex .box { stroke-dasharray: 3 2; }
+.pp .gn.warn .edge { fill: var(--warn); }
+.pp .gn .gno { font: 600 12px var(--mono, monospace); fill: var(--info); }
+.pp .gn.k-sec .gno, .pp .gn.contrib .gno { fill: var(--accent); }
+.pp .gn .gt { font-size: 13.5px; font-weight: 600; fill: var(--text); }
+.pp .gn.k-obj .gt, .pp .gn.k-ex .gt { font-weight: 500; }
+.pp .gn .gs { font: 12px var(--mono, monospace); fill: var(--muted); }
+.pp .gn.warn .gs { fill: var(--warn); }
+.pp .ge { fill: none; stroke: color-mix(in srgb, var(--muted) 60%, var(--border)); stroke-width: 1.2; }
+.pp .ge.serves { stroke: var(--accent); stroke-dasharray: 5 4; opacity: .8; }
+.pp .ge.on { stroke: var(--info); stroke-width: 2; opacity: 1; }
+.pp .glegend { display: flex; gap: 6px; align-items: center; padding: 6px 2px 0; }
+.pp .cards { padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.pp .probline.big { padding: 0; align-items: flex-start; }
+.pp .probline .lbl { padding-top: 6px; }
+.pp textarea.sc-p { flex: 1; font-size: 17px; line-height: 1.45; resize: none; field-sizing: content; min-height: 0; }
+.pp .two-col { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; align-items: start; }
+.pp .two-col > section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pp .colh { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); display: flex; gap: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--border); }
+.pp .sc { border: 1px solid var(--border); border-left: 3px solid var(--border); background: var(--surface); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.pp .sc.q.st-answered { border-left-color: var(--accent); } .pp .sc.q.st-partial { border-left-color: var(--info); } .pp .sc.q.st-dropped { opacity: .6; }
+.pp .sc.warnb { border-left-color: var(--warn); }
+.pp .sc.sel { border-color: var(--info); box-shadow: 0 0 0 1px var(--info); }
+.pp .sc .r { display: flex; align-items: flex-start; gap: 10px; }
+.pp .big-no { font-size: 13px; font-weight: 700; padding-top: 3px; }
+.pp .sc textarea.ghost { resize: none; field-sizing: content; min-height: 0; width: 100%; box-sizing: border-box; font-family: inherit; }
+.pp .story-label { display: block; flex: 1; min-width: 0; border: 0; padding: 2px 4px; background: transparent; color: var(--text); font: inherit; font-size: 15px; line-height: 1.45; font-weight: 500; text-align: left; white-space: normal; cursor: pointer; }
+.pp .story-label:hover { color: var(--accent); text-decoration: underline; }
+.pp .story-label.q-label { font-size: 17px; line-height: 1.4; font-weight: 600; }
+.pp .sc-a { font-size: 14px; line-height: 1.45; color: var(--muted); padding: 0 4px; }
+.pp .sc-a:focus { color: var(--text); }
+.pp .sc .foot { display: flex; align-items: center; gap: 6px; font-size: 12.5px; flex-wrap: wrap; }
+.pp .sc .cls { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border); padding-top: 6px; }
+.pp .cl { display: flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; padding: 3px 4px; cursor: pointer; border-radius: 2px; min-width: 0; }
+.pp .cl:hover { background: var(--surface-2); }
+.pp .cl.sub { padding-left: 26px; font-size: 13.5px; color: color-mix(in srgb, var(--text) 85%, var(--muted)); }
+.pp .cl .no { font-size: 11.5px; min-width: 34px; }
+.pp .cl .cl-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp .cl .cst { font-size: 13px; }
+.pp .two-col .addx { align-self: flex-start; font-size: 13px; padding: 2px 0; }
+@media (max-width: 900px) { .pp .two-col { grid-template-columns: minmax(0, 1fr); } }
+.pp .outline-v { padding: 10px 14px 16px; display: flex; flex-direction: column; }
+.pp .orow { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 3px 6px 3px calc(6px + var(--d) * 26px); border-left: 3px solid transparent; }
+.pp .orow:hover { background: var(--surface-2); }
+.pp .orow.sel { background: color-mix(in srgb, var(--info) 14%, var(--surface)); border-left-color: var(--info); }
+.pp .fold { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 13px; padding: 0; width: 22px; }
+.pp .otxt { display: flex; align-items: baseline; gap: 10px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; padding: 2px 0; min-width: 0; }
+.pp .otxt .ot { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pp .otxt .no { min-width: 44px; }
+.pp .ost { font: 12px var(--mono, monospace); color: var(--muted); white-space: nowrap; }
+.pp .ocount { font-size: 12px; }
+.pp .orow.o-sec { margin-top: 10px; border-bottom: 1px solid var(--border); padding-bottom: 5px; }
+.pp .orow.o-sec:first-child { margin-top: 0; }
+.pp .orow.o-sec .otxt { font-size: 17px; font-weight: 700; }
+.pp .orow.o-sec .no { color: var(--accent); font-size: 13px; }
+.pp .orow.o-claim .otxt { font-size: 15px; }
+.pp .orow.o-claim.contrib .otxt { font-weight: 600; }
+.pp .orow.o-claim.st-backed .ost { color: var(--accent); }
+.pp .orow.o-ex .otxt { font-size: 14px; color: color-mix(in srgb, var(--text) 80%, var(--muted)); }
+.pp .orow.o-ex .no { color: var(--muted); }
+.pp .orow.o-obj .otxt { font-size: 14px; font-style: italic; color: color-mix(in srgb, var(--text) 80%, var(--muted)); }
+.pp .orow.warn { border-left-color: var(--warn); }
+.pp .move { display: flex; flex-direction: column; gap: 6px; }
+.pp .mv { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--accent); color: var(--accent); font: 700 11px var(--mono, monospace); letter-spacing: 0; }
+.pp .colh { align-items: center; }
+.pp .colh .sub { font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 12px; }
+.pp .probline.big .lbl { min-width: 104px; }
+.pp .orow.o-part { margin-top: 14px; padding-bottom: 4px; }
+.pp .orow.o-part:first-child { margin-top: 0; }
+.pp .orow.o-part .otxt { font-size: 19px; font-weight: 700; letter-spacing: .01em; }
+.pp .orow.o-part .no { color: var(--accent); font-size: 14px; }
+.pp .orow.o-part.empty .otxt { color: var(--muted); font-weight: 500; }
+.pp .orow.o-part.empty { border-left-color: transparent; }
+.pp .orow.o-part.empty .ost { color: var(--warn); }
+.pp .orow.o-sec { margin-top: 6px; }
+.pp .orow.o-sec .otxt { font-size: 16px; }
+.pp .gn.k-part .box { fill: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.pp .gn.k-part .edge { fill: var(--accent); }
+.pp .gn.k-part .gno { fill: var(--accent); }
+.pp .gn.k-part.empty .box { fill: transparent; stroke-dasharray: 4 3; }
+.pp .gn.k-part.empty .gt { fill: var(--muted); font-weight: 500; }
+.pp .gn.k-part.empty .edge { fill: transparent; }
+.pp .stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pp .abstract { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 12px; }
+.pp .ab-move { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; align-items: start; }
+.pp .ab-move > .mv { margin-top: 4px; }
+.pp .ab-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pp .ab-mot { font-size: 15px; color: var(--muted); line-height: 1.45; }
+.pp .abstract textarea.sc-p { font-size: 17px; width: 100%; box-sizing: border-box; }
+.pp .ab-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 6px 6px; border-left: 3px solid transparent; cursor: pointer; font-size: 15px; line-height: 1.4; }
+.pp .ab-row:hover { background: var(--surface-2); }
+.pp .ab-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pp .ab-row.sel { background: color-mix(in srgb, var(--info) 14%, var(--surface)); border-left-color: var(--info); }
+.pp .ab-row.warn { border-left-color: var(--warn); }
+.pp .ab-row.q .no { color: var(--accent); }
+.pp .ab-row .no { font-size: 12px; }
+.pp .ab-t { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pp .ab-t b { font-weight: 600; }
+.pp .ab-d { font-size: 14px; line-height: 1.45; color: color-mix(in srgb, var(--text) 78%, var(--muted)); }
+
+
+.pp .ab-a { font-size: 14px; line-height: 1.45; color: var(--muted); }
+.pp .ab-s { font-size: 12px; color: var(--muted); }
+.pp .ab-row.q .ab-s { font-size: 14px; }
+.pp .abstract .addx { font-size: 13px; padding: 2px 6px; align-self: flex-start; }
+.pp .vtabs { display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--border); margin-top: -2px; }
+.pp .vtab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 14px; font-weight: 600; margin-bottom: -1px; }
+.pp .vtab:hover { color: var(--text); }
+.pp .vtab.on { color: var(--text); border-bottom-color: var(--accent); }
+.pp .vtabs .menu { align-self: center; }
+.pp .sheet { display: flex; flex-direction: column; }
+.pp .part-h { display: flex; align-items: center; gap: 10px; padding: 12px 14px 0; }
+.pp .part-h h2 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.pp .part-h > .lc-muted { font-size: 12px; }
+.pp .part-h.rule { margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--border); }
+.pp .sheet .canvas { background-color: transparent; }
+.pp .sheet .abstract, .pp .sheet .cards { padding-top: 8px; }
+.pp .verdict { font-size: 12px; font-weight: 700; color: var(--info); border: 1px solid color-mix(in srgb, var(--info) 50%, var(--border)); border-radius: 2px; padding: 0 6px; margin-right: 6px; }
+.pp .sc.g .story-label { font-weight: 600; }
+.pp .sc-stack { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.pp ul.pts { margin: 2px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.pp ul.pts li { padding-left: 2px; }
+.pp ul.pts li::marker { color: var(--muted); }
+.pp .side details.sent summary { cursor: pointer; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.pp .side details.sent label { display: block; margin-top: 6px; }
+.pp .sc-full .lbl { margin-right: 6px; }
+.pp .sc-full { font-size: 14px; line-height: 1.45; color: color-mix(in srgb, var(--text) 78%, var(--muted)); padding: 0 4px; }
+.pp .sc.q .sc-full { font-size: 14.5px; }
+.pp .sc.q .sc-a { margin-top: 2px; }
+@media (max-width: 900px) { .pp .work.with-side { grid-template-columns: minmax(0, 1fr); } .pp .side { position: static; max-height: none; } }
 .pp .start { align-self: center; width: min(520px, 100%); text-align: center; padding: 24px 16px; display: flex; flex-direction: column; gap: 10px; margin-top: 40px; }
 .pp .start input { font-size: 15px; padding: 8px 10px; }
 .pp .menu { position: relative; }
@@ -214,12 +381,13 @@ export const STYLES = `
 export function mountPage(el, lc, { query = {} } = {}) {
   const m = makeModel(lc)
   try { m.reconcile() } catch (e) { console.warn('paper: reconcile', e) }
-  const view = ['argument', 'exhibits', 'timeline'].includes(query.v) ? query.v : 'story'
-  const ui = { sel: null, adding: null, newPaper: false, details: false, exportMenu: false, drag: null }
+  const view = ['argument', 'exhibits', 'timeline'].includes(query.v) ? query.v : 'story' // 'map' (older links) is the overview too
+  const ui = { sel: null, side: null, folded: new Set(), adding: null, newPaper: false, exportMenu: false, drag: null }
   const rec = (ref) => (ref ? m.get(ref) : null)
   const byId = (type, id) => (id ? lc.data.list(type).find((r) => r.id === id) ?? null : null)
   const paper = () => byId(T.paper, query.p) ?? m.papers()[0] ?? null
   if (query.c) ui.sel = byId(T.claim, query.c)?.ref ?? null
+  if (query.s) ui.side = [T.paper, T.gap, T.question, T.claim, T.section, T.objection].map((t) => byId(t, query.s)).find(Boolean)?.ref ?? null
   const root = el.getRootNode()
   const thumbUrl = (ev) => (ev?.fileId && /^image\//.test(ev.mime ?? '') ? lc.files.url(ev.fileId, { thumb: true }) : '')
   const thumb = (ev) => {
@@ -238,8 +406,14 @@ export function mountPage(el, lc, { query = {} } = {}) {
     labLabels = m.labLabels()
     const p = paper()
     if (ui.sel && !rec(ui.sel)) ui.sel = null
+    if (ui.side && !rec(ui.side)) ui.side = null
     try { el.innerHTML = p ? paperView(p) : startView() } catch (e) { el.innerHTML = `<p class="lc-danger">${esc(e.message)}</p>`; console.error(e) }
+    el.querySelectorAll('textarea').forEach(fit)
   }
+  /** Grow a text box to show all its text: no hidden overflow, no scroll box (also where field-sizing isn't supported). */
+  function fit(t) { if (!t.isConnected || !t.offsetParent) return; t.style.height = 'auto'; t.style.height = `${t.scrollHeight + 2}px` }
+  el.addEventListener('input', (e) => { if (e.target.tagName === 'TEXTAREA') fit(e.target) })
+  el.addEventListener('toggle', (e) => { if (e.target.open) e.target.querySelectorAll('textarea').forEach(fit) }, true)
   const soon = () => { if (busy()) { dirty = true; return } render() }
   const fail = (e) => lc.ui.toast(e?.message ?? String(e))
   const focusSoon = (sel) => setTimeout(() => el.querySelector(sel)?.focus(), 0)
@@ -269,7 +443,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const contribs = m.allClaims(p.ref).filter(({ c }) => c.role === 'contribution' && c.status !== 'cut')
     const ex = m.allExhibits(p.ref)
     const main = ex.filter(({ e }) => (e.placement || 'main') === 'main').length
-    const riskOf = (ref) => risks.filter((r) => r.ref === ref).length
+    const isMap = view === 'story'
+    const side = isMap && ui.side ? sideView(p, no, risks) : ''
     return `<div class="pp">
       ${tabs(p)}
       <header class="hd">
@@ -277,37 +452,32 @@ export function mountPage(el, lc, { query = {} } = {}) {
           <h1 class="mono">Paper · <span class="lc-muted">No.</span> ${esc(no.get(p.ref))}</h1>
           <input class="ghost title-in" data-field="title" data-ref="${esc(p.ref)}" value="${esc(p.title)}" aria-label="Paper title">
           <select data-field="status" data-ref="${esc(p.ref)}" title="Status">${Object.entries(P_STATUS).map(([k, v]) => `<option value="${k}"${p.status === k ? ' selected' : ''}>● ${esc(v)}</option>`).join('')}</select>
-          <span class="meta">${p.venue ? `<span>${icon('campaign', 'sm')} ${esc(p.venue)}</span>` : ''}${d ? `<span class="mono ${d.cls}" title="${p.goal ? `From ${esc(p.goal)} in the strategy plan` : 'The writing date'}">${icon('edit_note', 'sm')} writing due ${esc(d.md)} · ${esc(d.text)}</span>` : ''}${plan ? `<a style="cursor:pointer" data-go="/strategy/${esc(plan.id)}">serves ${esc(plan.id)}${p.goal ? ` › ${esc(p.goal)}` : ''}</a>` : ''}</span>
+          <span class="meta">${p.venue ? `<span>${icon('campaign', 'sm')} ${esc(p.venue)}</span>` : ''}${d ? `<span class="mono ${d.cls}" title="${p.goal ? `From ${esc(p.goal)} in the strategy plan` : 'The writing date'}">${icon('edit_note', 'sm')} ${esc(d.md)} · ${esc(d.text)}</span>` : ''}${plan ? `<a class="lc-muted" style="cursor:pointer" data-go="/strategy/${esc(plan.id)}">serves ${esc(plan.id)}</a>` : ''}</span>
           <span class="spacer"></span>
-          <button class="lc-btn sm${ui.details ? ' btn-on' : ''}" data-act="details">${icon('tune', 'sm')} Details</button>
-        </div>
-        ${ui.details ? detailsView(p) : ''}
-        <div class="line"><b class="mono">PROBLEM</b><input class="ghost" data-field="problem" data-ref="${esc(p.ref)}" value="${esc(p.problem ?? '')}" placeholder="What's wrong in the world, in a sentence or two"></div>
-        <div class="line"><b class="mono">AIM</b><input class="ghost" data-field="aim" data-ref="${esc(p.ref)}" value="${esc(p.aim ?? '')}" placeholder="What the paper sets out to show, in one line"></div>
-        ${p.gap ? `<div class="line"><b class="mono">GAP</b><input class="ghost" data-field="gap" data-ref="${esc(p.ref)}" value="${esc(p.gap)}" title="Older free text: the gaps are records now (Story)"></div>` : ''}
-        ${p.motivation ? `<div class="line"><b class="mono">MOTIVATION</b><input class="ghost" data-field="motivation" data-ref="${esc(p.ref)}" value="${esc(p.motivation)}" placeholder="Why it matters"></div>` : ''}
-        <div class="strip">
-          <span class="lbl">Contributions</span>
-          ${contribs.map(({ c }) => `<button class="cchip st-${esc(c.status)}${riskOf(c.ref) ? ' risky' : ''}" data-claim="${esc(c.ref)}" title="${esc(c.statement || c.title)}"><span class="no">${esc(no.get(c.ref))}</span> ${C_GLYPH[c.status] ?? ''} ${esc(C_STATUS[c.status] ?? c.status)}${riskOf(c.ref) ? ` <span class="lc-warn">${riskOf(c.ref)}⚑</span>` : ''}</button>`).join('') || '<span class="lc-muted">none yet: give a claim the role Contribution</span>'}
-          <span class="spacer"></span>
-          <span class="lbl">Exhibits</span><span class="mono${Number(p.maxMain) > 0 && main > Number(p.maxMain) ? ' over-budget' : ''}">main ${main}${Number(p.maxMain) > 0 ? ` / ${esc(p.maxMain)}` : ''} · appendix ${ex.length - main}</span>
+          <button class="lc-btn sm" data-act="details" title="Problem, venue, writing date, lab project">${icon('tune', 'sm')} Details</button>
         </div>
       </header>
-      <section class="lc-panel">
-        <div class="ph">
-          <div class="seg" role="group" aria-label="View">
-            ${[['story', 'Story'], ['argument', 'Argument'], ['exhibits', 'Exhibits'], ['timeline', 'Timeline']].map(([v, name]) => `<button class="${view === v ? 'on' : ''}" aria-pressed="${view === v}" data-go="${esc(href({ p: p.id, v: v === 'story' ? '' : v }))}">${name}</button>`).join('')}
-          </div>
-          <span class="tiny lc-muted">${risks.length ? `${risks.length} risk${risks.length === 1 ? '' : 's'}` : 'no risks found'}</span>
-          <span class="spacer"></span>
-          <span class="menu"><button class="lc-btn sm" data-act="export">${icon('download', 'sm')} Export</button>${ui.exportMenu ? `<div class="pop">
-            <button data-act="exp" data-fmt="latex" data-how="copy">Copy LaTeX skeleton</button>
-            <button data-act="exp" data-fmt="latex" data-how="file">Download paper.tex</button>
-            <button data-act="exp" data-fmt="markdown" data-how="copy">Copy Markdown skeleton</button>
-            <button data-act="exp" data-fmt="markdown" data-how="file">Download paper.md</button></div>` : ''}</span>
-        </div>
-        ${view === 'exhibits' ? exhibitBoard(p, no) : view === 'timeline' ? timeline(p, no) : view === 'argument' ? argument(p, no, risks) : story(p, no, risks)}
+      <nav class="vtabs" aria-label="View">
+        ${[['story', 'Overview', 'auto_stories'], ['argument', 'Argument', 'format_list_bulleted'], ['exhibits', 'Exhibits', 'photo_library'], ['timeline', 'Timeline', 'timeline']].map(([v, name, ic]) => `<button class="vtab${view === v ? ' on' : ''}" aria-current="${view === v ? 'page' : 'false'}" data-go="${esc(href({ p: p.id, v: v === 'story' ? '' : v }))}">${icon(ic, 'sm')} ${name}${v === 'argument' && risks.length ? ` <span class="lc-warn mono" title="${risks.length} to look at">${risks.length}</span>` : ''}</button>`).join('')}
+        <span class="spacer"></span>
+        <span class="menu"><button class="lc-btn sm" data-act="export" title="Export">${icon('download', 'sm')} Export</button>${ui.exportMenu ? `<div class="pop">
+          <button data-act="exp" data-fmt="latex" data-how="copy">Copy LaTeX skeleton</button>
+          <button data-act="exp" data-fmt="latex" data-how="file">Download paper.tex</button>
+          <button data-act="exp" data-fmt="markdown" data-how="copy">Copy Markdown skeleton</button>
+          <button data-act="exp" data-fmt="markdown" data-how="file">Download paper.md</button></div>` : ''}</span>
+      </nav>
+      <div class="work${side ? ' with-side' : ''}">
+      <section class="lc-panel sheet">
+        ${isMap ? `<div class="part-h"><h2>The argument</h2><span class="lc-muted">CARS</span><span class="spacer"></span><button class="lc-btn sm" data-act="story-open" aria-expanded="${!!ui.storyOpen}">${ui.storyOpen ? '▾ Less' : '▸ More'}</button></div>
+          ${ui.storyOpen ? storyCards(p, no, risks) : storyCompact(p, no, risks)}
+          <div class="part-h rule"><h2>The structure</h2><span class="lc-muted">IMRaD</span>
+            <div class="seg" role="group" aria-label="Layout"><button class="${query.t === 'graph' ? '' : 'on'}" data-go="${esc(href({ p: p.id }))}">Outline</button><button class="${query.t === 'graph' ? 'on' : ''}" data-go="${esc(href({ p: p.id, t: 'graph' }))}">Graph</button></div>
+            <span class="spacer"></span><button class="lc-btn sm" data-act="add-section">+ Section</button></div>
+          ${query.t === 'graph' ? `<div class="canvas">${graphMap(p, no)}</div>` : outline(p, no)}`
+        : view === 'exhibits' ? exhibitBoard(p, no) : view === 'timeline' ? timeline(p, no) : argument(p, no, risks)}
       </section>
+      ${side}
+      </div>
     </div>`
   }
 
@@ -316,7 +486,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const planRef = m.planOf(p)
     const goals = m.milestones(p).filter((x) => x.kind !== 'event')
     const labRef = m.labOf(p.ref)
-    return `<div class="details lc-panel">
+    return `<div class="details">
       <div class="f"><label>Venue</label><input class="ghost" data-field="venue" data-ref="${esc(p.ref)}" value="${esc(p.venue ?? '')}" placeholder="e.g. ACL 2027"></div>
       <div class="f"><label>Page limit</label><input class="ghost" data-field="pages" data-ref="${esc(p.ref)}" value="${esc(p.pages ?? '')}" placeholder="e.g. 8"></div>
       <div class="f"><label>Main-text exhibits budget</label><input class="ghost" type="number" min="0" data-field="maxMain" data-ref="${esc(p.ref)}" value="${esc(p.maxMain ?? '')}" placeholder="e.g. 8"></div>
@@ -423,75 +593,336 @@ export function mountPage(el, lc, { query = {} } = {}) {
     return `<div class="f"><label>Answers the paper question${plan}</label><select data-act="answers" data-ref="${esc(c.ref)}"><option value="">${c.role === 'main' && m.servesOf(c) ? 'Through its contribution' : 'None yet'}</option>${qs.map((q) => `<option value="${esc(q.ref)}"${q.ref === own ? ' selected' : ''}>${esc(no.get(q.ref))} ${esc(q.title)}</option>`).join('')}</select></div>`
   }
 
-  /* ── story view: problem → gaps → questions → answers → claims ── */
-  /** Rows for a wrapping text area, so a long gap or question shows whole. */
-  const rows = (t, per) => Math.max(1, Math.min(4, Math.ceil(String(t ?? '').length / per)))
-  function story(p, no, risks) {
+  /* ── Story and Map share these: short states, and the side panel opened by a click ── */
+  const Q_GLYPH = { open: '○', partial: '◐', answered: '●', dropped: '✗' }
+  const clip = (s, n = 90) => { s = String(s ?? ''); return s.length > n ? `${s.slice(0, n - 1)}…` : s }
+  /** A question's state in a few words: the first thing wrong, else its status. */
+  function qState(q) {
+    const cs = m.claimsFor(q).filter(({ c }) => c.status !== 'cut')
+    const mains = cs.filter(({ c }) => c.role === 'main')
+    const st = q.status || 'open'
+    if (st !== 'dropped') {
+      if (!cs.length) return { warn: true, text: '! no claim yet' }
+      if (!mains.length) return { warn: true, text: '! no main claim' }
+      if (st === 'answered' && !mains.some(({ c }) => c.status === 'backed')) return { warn: true, text: '! answered, not backed' }
+      if (cs.some(({ c }) => c.status === 'contested')) return { warn: true, text: '! contested claim' }
+    }
+    return { warn: false, text: `${Q_GLYPH[st] ?? ''} ${(Q_STATUS[st] ?? st).toLowerCase()}`, cls: st === 'answered' ? 'lc-ok' : 'lc-muted' }
+  }
+  function gState(g) {
+    const by = m.closedBy(g).filter((q) => q.status !== 'dropped')
+    if (!by.length) return { warn: true, text: '! no question closes it' }
+    if (!String(g.cites ?? '').trim()) return { warn: true, text: '! no citation' }
+    return { warn: false, text: '' }
+  }
+  const selCls = (ref) => (ui.side === ref ? ' sel' : '')
+  /* ── the abstract: the CARS story folded to one line per item, above the structure ── */
+  /** The answer as shown after its verdict chip, without the verdict repeated ("Partly: …" → "…"). */
+  const answerRest = (q) => {
+    const a = String(q.answer ?? '')
+    const v = String(q.verdict ?? '').toLowerCase()
+    if (!v || !a.toLowerCase().startsWith(v)) return a
+    const rest = a.slice(v.length)
+    return /^\s*[:,.—–-]/.test(rest) ? rest.replace(/^\s*[:,.—–-]\s*/, '') : a
+  }
+  /** The logical points of an item, one per line: its own `points`, else its sentences split apart. */
+  const sentences = (t) => String(t ?? '').split(/(?<=[.;?!])\s+(?=[A-Z0-9(])/).map((x) => x.trim()).filter(Boolean)
+  const pointsOf = (r) => {
+    const own = r.type === T.paper ? r.problemPoints : r.points
+    if (String(own ?? '').trim()) return String(own).split('\n').map((x) => x.replace(/^\s*(?:[-•*·]|\d+[.)])\s*/, '').trim()).filter(Boolean)
+    return r.type === T.paper ? [...sentences(r.motivation), ...sentences(r.problem)] : sentences(r.title)
+  }
+  const pts = (r, cls = '') => { const l = pointsOf(r); return l.length ? `<ul class="pts ${cls}">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '' }
+  function storyCompact(p, no, risks) {
     const gaps = m.gaps(p.ref)
     const qs = m.questions(p.ref)
-    const say = (ref) => risks.filter((r) => r.ref === ref && r.kind === 'story')
-    const claims = m.allClaims(p.ref).filter(({ c }) => c.status !== 'cut' && (c.role === 'contribution' || c.role === 'main'))
-    const labPool = labOptions(p, (r) => r.type === LAB.question)
-    const chip = (c, extra = '') => {
-      const g = m.glance(c, { due: m.dueOf(p) })
-      return `<span class="r"><button class="cchip st-${esc(c.status)}${g.issues.length ? ' risky' : ''}" data-claim="${esc(c.ref)}" title="${esc(c.statement || c.title)}"><span class="no">${esc(no.get(c.ref))}</span> <span class="role r-${esc(c.role)}">${esc(ROLES[c.role] ?? c.role)}</span> ${esc(c.title || c.statement)} · ${c.status === 'draft' ? '' : `${C_GLYPH[c.status] ?? ''} `}${esc(C_STATUS[c.status] ?? c.status)}${g.issues.length ? ` <span class="lc-warn">${g.issues.length}⚑</span>` : ''}</button>${g.planned ? '<span class="plan" title="Its question is still open: no evidence yet is the plan">planned</span>' : ''}${extra}</span>`
+    if (!qs.length && !gaps.length && !ui.adding) return storyStart(p)
+    const say = (ref) => risks.filter((r) => r.ref === ref && r.kind === 'story').map((r) => r.text)
+    const gapRow = (g) => {
+      const s = gState(g)
+      const by = m.closedBy(g)
+      return `<div class="ab-row${s.warn ? ' warn' : ''}${ui.side === g.ref ? ' sel' : ''}" data-sel="${esc(g.ref)}" tabindex="0" title="${esc([g.title, ...say(g.ref)].join('\n'))}">
+        <span class="mono no">${esc(no.get(g.ref))}</span><span class="ab-t"><b>${esc(g.label || clip(g.title, 60))}</b>${pts(g, 'ab-d')}</span>
+        <span class="ab-s mono">${s.warn ? '<span class="lc-warn">!</span>' : esc(by.map((q) => no.get(q.ref)).join(' '))}</span></div>`
     }
-    const gapCard = (gp) => {
-      const by = m.closedBy(gp)
-      const w = say(gp.ref)
-      return `<div class="gp${w.length ? ' warnb' : ''}">
-        <div class="r"><span class="no">${esc(no.get(gp.ref))}</span><textarea class="ghost gt" rows="${rows(gp.title, 40)}" data-field="title" data-ref="${esc(gp.ref)}" placeholder="What prior work doesn't do" aria-label="Gap">${esc(gp.title)}</textarea>
-          <button class="x" data-act="delete" data-ref="${esc(gp.ref)}" title="Delete gap">×</button></div>
-        <div class="r"><select data-field="kind" data-ref="${esc(gp.ref)}" title="Kind of gap"><option value="">Kind…</option>${Object.entries(G_KIND).map(([k, v]) => `<option value="${k}"${gp.kind === k ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>
-          <input class="ghost cites mono" data-field="cites" data-ref="${esc(gp.ref)}" value="${esc(gp.cites ?? '')}" placeholder="Cites: the prior work that leaves it (keys)" aria-label="Citations"></div>
-        <div class="r tiny"><span class="lbl">Closed by</span>${by.map((q) => `<span class="no" title="${esc(q.title)}">${esc(no.get(q.ref))}</span>`).join(' ') || '<span class="lc-muted">no question yet</span>'}</div>
-        ${w.length ? `<div class="warns">${w.map((x) => `<span>⚠ ${esc(x.text)}</span>`).join('')}</div>` : ''}
-      </div>`
+    const qRow = (q) => {
+      const s = qState(q)
+      const st = q.status || 'open'
+      return `<div class="ab-row q st-${esc(st)}${s.warn ? ' warn' : ''}${ui.side === q.ref ? ' sel' : ''}" data-sel="${esc(q.ref)}" tabindex="0" title="${esc([q.title, ...say(q.ref)].join('\n'))}">
+        <span class="mono no">${esc(no.get(q.ref))}</span><span class="ab-t"><b>${esc(q.label || clip(q.title, 60))}</b>${pts(q, 'ab-d')}${q.verdict || q.answer ? `<span class="ab-a">${q.verdict ? `<span class="verdict">${esc(q.verdict)}</span>` : ''}${esc(answerRest(q))}</span>` : ''}</span>
+        <span class="ab-s ${s.warn ? 'lc-warn' : st === 'answered' ? 'lc-ok' : 'lc-muted'}" title="${esc(s.text)}">${s.warn ? '!' : Q_GLYPH[st] ?? ''}</span></div>`
     }
-    const qCard = (q, i) => {
-      const cs = m.claimsFor(q)
-      const direct = cs.filter((x) => !x.via)
-      const closes = new Set(m.closesOf(q))
-      const labs = m.labQuestionsOf(q)
-      const w = say(q.ref)
-      const linkable = claims.filter(({ c }) => !cs.some((x) => x.c.ref === c.ref))
-      return `<div class="qc q-${esc(q.status || 'open')}${w.length ? ' warnb' : ''}">
-        <div class="r"><span class="no">${esc(no.get(q.ref))}</span>
-          <select data-field="role" data-ref="${esc(q.ref)}" title="Primary or secondary">${Object.entries(Q_ROLE).map(([k, v]) => `<option value="${k}"${(q.role || 'primary') === k ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>
-          <span class="spacer"></span>
-          <select data-field="status" data-ref="${esc(q.ref)}" title="Status">${Object.entries(Q_STATUS).map(([k, v]) => `<option value="${k}"${(q.status || 'open') === k ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>
-          <button class="x" data-act="q-move" data-ref="${esc(q.ref)}" data-d="-1" title="Earlier"${i === 0 ? ' disabled' : ''}>↑</button><button class="x" data-act="q-move" data-ref="${esc(q.ref)}" data-d="1" title="Later"${i === qs.length - 1 ? ' disabled' : ''}>↓</button>
-          <button class="x" data-act="delete" data-ref="${esc(q.ref)}" title="Delete question">×</button></div>
-        <textarea class="ghost qt" rows="${rows(q.title, 80)}" data-field="title" data-ref="${esc(q.ref)}" placeholder="The paper's question" aria-label="Question">${esc(q.title)}</textarea>
-        <textarea class="ghost ans" data-field="answer" data-ref="${esc(q.ref)}" placeholder="The paper's answer, in one sentence">${esc(q.answer ?? '')}</textarea>
-        ${gaps.length ? `<div class="r tiny"><span class="lbl">Closes</span>${gaps.map((gp) => `<button class="tog${closes.has(gp.ref) ? ' on' : ''}" data-act="closes" data-ref="${esc(q.ref)}" data-gap="${esc(gp.ref)}" aria-pressed="${closes.has(gp.ref)}" title="${esc(gp.title)}">${esc(no.get(gp.ref))}</button>`).join('')}</div>` : ''}
-        <div class="r tiny"><span class="lbl">Lab</span>${labs.map((x) => `<span class="lq"><span class="no">${esc(labName(x.ref) || '?')}</span> ${esc(x.rec?.title ?? 'deleted')}<button class="x" data-act="q-lab-rm" data-ref="${esc(q.ref)}" data-lab="${esc(x.ref)}" title="Remove">×</button></span>`).join('')}
-          ${labPool ? `<span class="pick"><select data-pick-lq="${esc(q.ref)}" aria-label="A lab question"><option value="">Draws on a lab question…</option>${labPool}</select><button class="lc-btn sm" data-act="q-lab" data-ref="${esc(q.ref)}">Link</button></span>` : ''}</div>
-        <div class="claims"><span class="lbl">Answered by</span>
-          ${direct.map(({ c }) => `${chip(c, `<button class="x" data-act="unanswer" data-claim-ref="${esc(c.ref)}" title="It doesn't answer this question">×</button>`)}${cs.filter((x) => x.via?.ref === c.ref).map((x) => `<div class="sub">${chip(x.c)}</div>`).join('')}`).join('') || '<span class="tiny lc-muted">No claim yet: link its contribution (main claims serve the contribution).</span>'}
-          ${linkable.length ? `<span class="pick"><select data-pick-qc="${esc(q.ref)}" aria-label="A claim"><option value="">Link a claim that answers it…</option>${linkable.map(({ c }) => `<option value="${esc(c.ref)}">${esc(no.get(c.ref))} ${esc(ROLES[c.role])}: ${esc(c.title || c.statement)}</option>`).join('')}</select><button class="lc-btn sm" data-act="answer" data-ref="${esc(q.ref)}">Link</button></span>` : ''}
-        </div>
-        ${w.length ? `<div class="warns">${w.map((x) => `<span>⚠ ${esc(x.text)}</span>`).join('')}</div>` : ''}
-      </div>`
-    }
-    const unused = m.unusedLab(p)
-    const checks = risks.filter((r) => r.kind === 'story')
-    const orphans = claims.filter(({ c }) => !m.questionOf(c) && qs.length)
-    return `<div class="story">
-      <section class="lc-panel"><div class="ph"><h2>Gaps</h2><span class="tiny lc-muted">what prior work doesn't do</span><span class="spacer"></span><span class="mono tiny">${gaps.length}</span></div>
-        <div class="col2">${gaps.map(gapCard).join('')}
-          <input class="ghost addin" style="margin:0;width:100%" data-add="gap" data-ref="${esc(p.ref)}" placeholder="+ A gap: what prior work doesn't do, then Enter"></div>
-      </section>
-      <section class="lc-panel"><div class="ph"><h2>Questions</h2><span class="tiny lc-muted">in the order the paper answers them</span><span class="spacer"></span><span class="mono tiny">${qs.length}</span></div>
-        <div class="col2">${qs.map(qCard).join('')}
-          <input class="ghost addin" style="margin:0;width:100%" data-add="question" data-ref="${esc(p.ref)}" placeholder="+ A question the paper answers, then Enter"></div>
-        ${orphans.length ? `<div class="ph"><h2>Claims that answer no question</h2><span class="spacer"></span><span class="mono tiny">${orphans.length}</span></div><div class="col2">${orphans.map(({ c }) => chip(c)).join('')}</div>` : ''}
-      </section>
-      <section class="lc-panel checks risks"><div class="ph">${icon('auto_stories', 'lc-warn')}<h2>Story checks</h2><span class="spacer"></span><span class="mono tiny">${checks.length}</span></div>
-        ${checks.map((r) => `<div class="rk" ${rec(r.ref)?.type === T.claim ? `data-claim="${esc(r.ref)}"` : ''}><span class="no">${esc(no.get(r.ref) ?? '')}</span><span>${esc(r.text)}</span></div>`).join('') || '<div class="ok-all">✔ The story closes: every gap has a question, every question an answer.</div>'}
-        ${m.labOf(p.ref) && qs.length ? `<div class="grp">${icon('science', 'sm')} Lab questions not in this paper <span class="mono">${unused.length}</span></div>${unused.map((x) => `<div class="rk"><span class="no">${esc(x.label)}</span><span>${esc(x.rec?.title ?? '')}${x.rec?.status ? ` <span class="tiny lc-muted">(${esc(x.rec.status)})</span>` : ''}</span></div>`).join('') || '<div class="none">Every lab question is in the paper.</div>'}` : m.labOf(p.ref) ? '' : '<div class="none tiny">Choose the lab project it draws on (Details) to see the lab questions not in this paper.</div>'}
-      </section>
+    const add = (kind) => (ui.adding === kind
+      ? `<input class="ghost addx-in" data-add="${kind}" data-ref="${esc(p.ref)}" placeholder="${kind === 'gap' ? 'What prior work doesn\'t do… (Enter · Esc)' : 'A question the paper answers… (Enter · Esc)'}" aria-label="New ${kind}">`
+      : `<button class="addx" data-act="${kind === 'gap' ? 'add-gap' : 'add-q'}">+ ${kind === 'gap' ? 'Gap' : 'Question'}</button>`)
+    return `<div class="abstract">
+      <div class="ab-move" title="${esc(CARS[0].name)}: ${esc(CARS[0].what)}"><span class="mv">1</span><div class="ab-body">
+        <div class="ab-row${ui.side === p.ref ? ' sel' : ''}${p.problem ? '' : ' warn'}" data-sel="${esc(p.ref)}" tabindex="0"><span class="mono no">P</span><span class="ab-t"><b>${esc(p.problemLabel || 'The problem')}</b>${pts(p, 'ab-d') || '<span class="ab-d lc-muted">The problem: what\'s wrong in the world</span>'}</span><span class="ab-s"></span></div></div></div>
+      <div class="two-col">
+        <div class="ab-move" title="${esc(CARS[1].name)}: ${esc(CARS[1].what)}"><span class="mv">2</span><div class="ab-body">${gaps.map(gapRow).join('')}${add('gap')}</div></div>
+        <div class="ab-move" title="${esc(CARS[2].name)}: ${esc(CARS[2].what)}"><span class="mv">3</span><div class="ab-body">${qs.map(qRow).join('')}${add('question')}</div></div>
+      </div>
     </div>`
+  }
+
+  /* ── Story as cards: gaps on the left, questions on the right, in reading sizes ── */
+  // The first Story's layout, quieter: a card is its number, its text in a size you read, and one line of state.
+  // No dropdowns or pickers here: the number opens the side panel with every field and link.
+  function storyCards(p, no, risks) {
+    const gaps = m.gaps(p.ref)
+    const qs = m.questions(p.ref)
+    if (!qs.length && !gaps.length && !ui.adding) return storyStart(p)
+    const say = (ref) => risks.filter((r) => r.ref === ref && r.kind === 'story').map((r) => r.text)
+    const head = (r) => `<button class="rowno mono big-no" data-sel="${esc(r.ref)}" title="Open">${esc(no.get(r.ref))}</button>`
+    const gapCard = (g) => {
+      const s = gState(g)
+      const by = m.closedBy(g)
+      return `<div class="sc g${s.warn ? ' warnb' : ''}${ui.side === g.ref ? ' sel' : ''}">
+        <div class="r">${head(g)}<div class="sc-stack"><button class="story-label" data-sel="${esc(g.ref)}" title="${esc(g.title)}">${esc(g.label || clip(g.title, 60))}</button>${pts(g, 'sc-full')}</div></div>
+        <div class="foot">${s.warn ? `<span class="lc-warn" title="${esc(say(g.ref).join('\n'))}">${esc(s.text)}</span>` : `<span class="lc-muted">closed by</span> ${by.map((q) => `<button class="cno" data-sel="${esc(q.ref)}" title="${esc(q.title)}">${esc(no.get(q.ref))}</button>`).join('')}`}<span class="spacer"></span>${g.kind ? `<span class="lc-muted">${esc(G_KIND[g.kind] ?? g.kind)}</span>` : ''}</div>
+      </div>`
+    }
+    const qCard = (q) => {
+      const s = qState(q)
+      const st = q.status || 'open'
+      const cs = m.claimsFor(q).filter(({ c }) => c.status !== 'cut')
+      const direct = cs.filter((x) => !x.via)
+      const claimLine = (c, sub) => `<button class="cl${sub ? ' sub' : ''}" data-sel="${esc(c.ref)}" title="${esc(c.statement || c.title)}"><span class="mono no">${esc(no.get(c.ref))}</span><span class="cl-t">${esc(c.title || c.statement)}</span><span class="cst st-${esc(c.status)}" title="${esc(C_STATUS[c.status] ?? c.status)}">${C_GLYPH[c.status] ?? ''}</span></button>`
+      return `<div class="sc q st-${esc(st)}${s.warn ? ' warnb' : ''}${ui.side === q.ref ? ' sel' : ''}">
+        <div class="r">${head(q)}<span class="spacer"></span>${q.verdict ? `<span class="verdict">${esc(q.verdict)}</span>` : ''}<span class="tiny ${st === 'answered' ? 'lc-ok' : 'lc-muted'}">${Q_GLYPH[st] ?? ''} ${esc((Q_STATUS[st] ?? st).toLowerCase())}</span></div>
+        <button class="story-label q-label" data-sel="${esc(q.ref)}" title="${esc(q.title)}">${esc(q.label || clip(q.title, 60))}</button>
+        ${pts(q, 'sc-full')}
+        ${q.answer ? `<div class="sc-a" title="${esc(q.answer)}">${esc(answerRest(q))}</div>` : ''}
+        ${direct.length ? `<div class="cls">${direct.map(({ c }) => `${claimLine(c, false)}${cs.filter((x) => x.via?.ref === c.ref).map((x) => claimLine(x.c, true)).join('')}`).join('')}</div>` : ''}
+        ${s.warn ? `<div class="foot"><span class="lc-warn" title="${esc(say(q.ref).join('\n'))}">${esc(s.text)}</span></div>` : ''}
+      </div>`
+    }
+    const add = (kind) => (ui.adding === kind
+      ? `<input class="ghost addx-in" data-add="${kind}" data-ref="${esc(p.ref)}" placeholder="${kind === 'gap' ? 'What prior work doesn\'t do… (Enter · Esc)' : 'A question the paper answers… (Enter · Esc)'}" aria-label="New ${kind}">`
+      : `<button class="addx" data-act="${kind === 'gap' ? 'add-gap' : 'add-q'}">+ ${kind === 'gap' ? 'Gap' : 'Question'}</button>`)
+    return `<div class="cards">
+      <section class="move"><div class="colh" title="${esc(CARS[0].what)}"><span class="mv">1</span> ${esc(CARS[0].name)}</div>
+        <div class="sc p${p.problem ? '' : ' warnb'}${ui.side === p.ref ? ' sel' : ''}">
+          <div class="r"><button class="rowno mono big-no" data-sel="${esc(p.ref)}" title="Open">P</button><div class="sc-stack">
+            <button class="story-label q-label" data-sel="${esc(p.ref)}">${esc(p.problemLabel || 'The problem')}</button>
+            ${pts(p, 'sc-full') || '<div class="sc-full lc-muted">What\'s wrong in the world: open it to write it</div>'}
+          </div></div>
+        </div>
+      </section>
+      <div class="two-col">
+        <section><div class="colh" title="${esc(CARS[1].what)}"><span class="mv">2</span> ${esc(CARS[1].name)} <span class="lc-muted sub">gaps</span><span class="spacer"></span><span class="mono lc-muted">${gaps.length}</span></div>${gaps.map(gapCard).join('')}${add('gap')}</section>
+        <section><div class="colh" title="${esc(CARS[2].what)}"><span class="mv">3</span> ${esc(CARS[2].name)} <span class="lc-muted sub">questions</span><span class="spacer"></span><span class="mono lc-muted">${qs.length}</span></div>${qs.map(qCard).join('')}${add('question')}</section>
+      </div>
+    </div>`
+  }
+
+  const claimChip = (c, no) => `<button class="cno st-${esc(c.status)}" data-sel="${esc(c.ref)}" title="${esc(c.title || c.statement)} · ${esc(C_STATUS[c.status] ?? c.status)}">${esc(no.get(c.ref))}<span class="cst st-${esc(c.status)}">${C_GLYPH[c.status] ?? ''}</span></button>`
+  /** A paper with no gaps or questions yet: one question to start from. */
+  function storyStart(p) {
+    return `<div class="start">
+        <div style="font-size:16px;font-weight:600">What does the paper ask?</div>
+        <div class="lc-muted">Start with one question. Gaps and claims hang off it as you go.</div>
+        <input data-add="question" data-ref="${esc(p.ref)}" placeholder="e.g. Does hubness explain probe disagreement? (Enter)" aria-label="First question">
+      </div>`
+  }
+
+  /* ── Map: the paper as a knowledge graph, top-down ── */
+  // A tree by "part of": the paper → its sections → their claims and exhibits → a claim's objections. Each node is a
+  // number, a name cut to one line and a few words of state; the full text is its tooltip and the side panel.
+  // Dashed arcs are the argument's links across the tree: a main claim serves a contribution.
+  const NW = 236, NH = 52, SX = 14, SY = 64, LEFT = 124
+  /** The paper's tree by "part of", shared by the graph and the outline. */
+  const kids = (r) => {
+    if (r.type === T.paper) return m.imrad(r.ref).map(({ part, sections }) => ({ ref: `imrad:${part.id}`, type: 'imrad', part, sections, title: part.name }))
+    if (r.type === 'imrad') return r.sections
+    if (r.type === T.section) return [...m.claims(r.ref).filter((c) => c.status !== 'cut'), ...m.exhibits(r.ref)]
+    if (r.type === T.claim) return m.objections(r.ref)
+    return []
+  }
+  /** A node's number, name and few words of state, as the graph and the outline show it. */
+  function nodeInfo(p, r, no, nums) {
+    let num = no.get(r.ref) ?? '', name = r.title || r.statement || '', state = '', warn = false, cls = ''
+    if (r.type === T.paper) { state = (P_STATUS[r.status] ?? '').toLowerCase() }
+    else if (r.type === 'imrad') { num = r.part.id; state = r.sections.length ? `${r.sections.length} section${r.sections.length === 1 ? '' : 's'}` : '! none yet'; warn = !r.sections.length; cls = r.sections.length ? '' : 'empty' }
+    else if (r.type === T.section) { state = (S_KIND[r.kind] ?? '').toLowerCase() }
+    else if (r.type === T.claim) {
+      const g = m.glance(r, { due: m.dueOf(p) })
+      warn = g.issues.length > 0
+      state = `${C_GLYPH[r.status] ?? ''} ${(ROLES[r.role] ?? '').toLowerCase()}${warn ? ` · ${g.issues.length}⚑` : ''}`
+      cls = `st-${r.status}${r.role === 'contribution' ? ' contrib' : ''}`
+    } else if (r.type === T.exhibit) { num = nums.get(r.ref) ?? ''; name = r.title || (m.exhibitOf(r) && rec(m.exhibitOf(r).o)?.title) || 'Exhibit'; state = r.placement === 'appendix' ? 'appendix' : 'main text' }
+    else if (r.type === T.objection) { state = (O_STATUS[r.status] ?? r.status ?? '').toLowerCase(); warn = r.status === 'open' }
+    return { num, name, state, warn, cls }
+  }
+  const nodeTarget = (p, r) => (r.type === 'imrad' ? (r.sections.length ? '' : `data-act="add-sec" data-kind="${esc(r.part.kinds[0])}"`)
+    : r.type === T.exhibit ? `data-go="${esc(href({ p: p.id, v: 'exhibits' }))}"` : `data-sel="${esc(r.ref)}"`)
+  const addSecInput = (p) => (ui.adding === 'section' ? `<input class="ghost addx-in" data-add="section" data-ref="${esc(p.ref)}" placeholder="${esc(ui.addKind ? `${IMRAD.find((x) => x.kinds.includes(ui.addKind))?.name ?? ''} section title…` : 'Section title…')} (Enter · Esc)" aria-label="New section">` : '')
+  /* ── Outline: the same tree folded into a readable list, as the paper reads ── */
+  function outline(p, no) {
+    const nums = m.exhibitNumbers(p)
+    const LVL = { imrad: 'o-part', [T.section]: 'o-sec', [T.claim]: 'o-claim', [T.exhibit]: 'o-ex', [T.objection]: 'o-obj' }
+    const row = (r, depth) => {
+      const ks = kids(r)
+      const open = !ui.folded.has(r.ref)
+      const i = nodeInfo(p, r, no, nums)
+      const target = nodeTarget(p, r)
+      return `<div class="orow ${LVL[r.type] ?? ''} ${i.cls}${i.warn ? ' warn' : ''}${ui.side === r.ref ? ' sel' : ''}" style="--d:${depth}">
+          ${ks.length ? `<button class="fold" data-act="fold" data-ref="${esc(r.ref)}" aria-expanded="${open}" title="${open ? 'Fold' : 'Unfold'}">${open ? '▾' : '▸'}</button>` : '<span class="fold"></span>'}
+          <button class="otxt" ${target} title="${esc(r.statement || i.name)}"><span class="mono no">${esc(i.num)}</span><span class="ot">${esc(i.name)}</span>${!open && ks.length ? `<span class="lc-muted ocount">${ks.length}</span>` : ''}</button>
+          <span class="ost${i.warn ? ' lc-warn' : ''}">${esc(i.state)}</span>
+        </div>${open ? ks.map((k) => row(k, depth + 1)).join('') : ''}`
+    }
+    return `<div class="outline-v">${kids(p).map((x) => row(x, 0)).join('')}${addSecInput(p)}</div>`
+  }
+  function graphMap(p, no) {
+    const nums = m.exhibitNumbers(p)
+    // tidy tree: leaves take the next slot, a parent sits over the middle of its children
+    const nodes = [], edges = []
+    let slot = 0
+    const place = (r, depth) => {
+      const n = { r, depth, x: 0 }
+      nodes.push(n)
+      const ks = kids(r).map((k) => { edges.push({ a: r.ref, b: k.ref, kind: 'part' }); return place(k, depth + 1) })
+      n.x = ks.length ? (ks[0].x + ks[ks.length - 1].x) / 2 : slot++
+      return n
+    }
+    place(p, 0)
+    const at = new Map(nodes.map((n) => [n.r.ref, n]))
+    for (const n of nodes) if (n.r.type === T.claim) { const s = m.servesOf(n.r); if (s && at.has(s)) edges.push({ a: n.r.ref, b: s, kind: 'serves' }) }
+    const depth = Math.max(...nodes.map((n) => n.depth))
+    const W = LEFT + Math.max(1, slot) * (NW + SX) + 20
+    const H = (depth + 1) * (NH + SY) - SY + 40
+    const X = (n) => LEFT + n.x * (NW + SX)
+    const Y = (n) => 20 + n.depth * (NH + SY)
+    const on = (e) => ui.side && (e.a === ui.side || e.b === ui.side)
+    const path = (e) => {
+      const a = at.get(e.a), b = at.get(e.b)
+      if (e.kind === 'part') { const x1 = X(a) + NW / 2, y1 = Y(a) + NH, x2 = X(b) + NW / 2, y2 = Y(b), ym = (y1 + y2) / 2; return `M${x1},${y1} C${x1},${ym} ${x2},${ym} ${x2},${y2}` }
+      const x1 = X(a) + NW / 2, x2 = X(b) + NW / 2, y = Y(a), lift = Math.min(60, 20 + Math.abs(x2 - x1) / 8)
+      return `M${x1},${y} C${x1},${y - lift} ${x2},${y - lift} ${x2},${Y(b)}`
+    }
+    const LANES = ['Paper', 'IMRaD', 'Sections', 'Claims', 'Objections']
+    const node = (n) => {
+      const r = n.r
+      const { num, name, state, warn, cls: st } = nodeInfo(p, r, no, nums)
+      const cls = `${{ imrad: 'k-part', [T.paper]: 'k-paper', [T.section]: 'k-sec', [T.claim]: 'k-claim', [T.exhibit]: 'k-ex', [T.objection]: 'k-obj' }[r.type] ?? ''} ${st}`
+      const tx = 10 + (num ? num.length * 7.6 + 8 : 0)
+      const max = Math.floor((NW - tx - 8) / 7.4)
+      return `<g class="gn ${cls}${warn ? ' warn' : ''}${ui.side === r.ref ? ' sel' : ''}" ${nodeTarget(p, r)} tabindex="0" role="button" transform="translate(${X(n)},${Y(n)})" aria-label="${esc(`${num} ${name}`)}">
+        <title>${esc(`${num} ${r.statement || name}`)}</title>
+        <rect class="box" width="${NW}" height="${NH}" rx="2"></rect><rect class="edge" width="3" height="${NH}"></rect>
+        ${num ? `<text class="gno" x="10" y="21">${esc(num)}</text>` : ''}<text class="gt" x="${tx}" y="21">${esc(clip(name, max))}</text>
+        <text class="gs" x="10" y="41">${esc(state)}</text>
+      </g>`
+    }
+    return `<div class="gwrap"><svg class="gsvg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="The paper as a graph: sections, claims, figures and objections">
+      ${LANES.slice(0, depth + 1).map((l, i) => `<text class="lane-t" x="0" y="${20 + i * (NH + SY) + NH / 2 + 4}">${esc(l.toUpperCase())}</text>`).join('')}
+      ${edges.filter((e) => at.has(e.a) && at.has(e.b)).map((e) => `<path class="ge ${e.kind}${on(e) ? ' on' : ''}" d="${path(e)}"></path>`).join('')}
+      ${nodes.map(node).join('')}
+    </svg></div>
+    <div class="glegend tiny lc-muted"><svg width="28" height="8"><path class="ge part" d="M0,4 H28"></path></svg> part of <svg width="28" height="8"><path class="ge serves" d="M0,4 H28"></path></svg> serves a contribution</div>
+    ${addSecInput(p)}`
+  }
+
+  /* ── the side panel: the card you clicked, everything about it ── */
+  function sideView(p, no, risks) {
+    const r = rec(ui.side)
+    if (!r) return ''
+    const head = (kind) => `<div class="ph"><span class="mono no" style="font-size:12px">${esc(no.get(r.ref) ?? '')}</span><h2>${kind}</h2><span class="spacer"></span><button class="lc-btn sm" data-act="close" title="Close (Esc)">${icon('close', 'sm')}</button></div>`
+    const checks = risks.filter((x) => x.ref === r.ref && x.kind === 'story')
+    const checkList = checks.length ? `<div class="warns">${checks.map((x) => `<span>⚠ ${esc(x.text)}</span>`).join('')}</div>` : ''
+    const seg = (field, opts, cur, glyph = {}) => `<div class="seg" role="group">${Object.entries(opts).map(([k, v]) => `<button class="${cur === k ? 'on' : ''}" data-act="set" data-k="${field}" data-v="${k}" data-ref="${esc(r.ref)}">${glyph[k] ? `${glyph[k]} ` : ''}${esc(v)}</button>`).join('')}</div>`
+    const del = (what) => `<div class="sec"><button class="lc-btn sm danger" data-act="delete" data-ref="${esc(r.ref)}">Delete ${what}</button></div>`
+    if (r.type === T.paper) {
+      const unused = m.unusedLab(p)
+      return `<section class="lc-panel side">${head('Paper')}<div class="body">
+        <div class="f"><label>Label <span class="lc-muted" style="text-transform:none;letter-spacing:0">a few words, for the overview</span></label><input class="ghost title-in" data-field="problemLabel" data-ref="${esc(r.ref)}" value="${esc(r.problemLabel ?? '')}" placeholder="e.g. Language models age" aria-label="Label"></div>
+        <div class="f"><label>Points <span class="lc-muted" style="text-transform:none;letter-spacing:0">one per line, in order</span></label><textarea class="ghost pts-in" rows="3" data-field="problemPoints" data-ref="${esc(r.ref)}" placeholder="Why the topic matters&#10;What's wrong today&#10;What that costs">${esc(pointsOf(r).join('\n'))}</textarea></div>
+        <details class="f sent"><summary>Sentences for the paper</summary>
+          <label>Why it matters</label><textarea class="ghost" rows="2" data-field="motivation" data-ref="${esc(r.ref)}" placeholder="Why the topic matters (centrality)">${esc(r.motivation ?? '')}</textarea>
+          <label>Problem</label><textarea class="ghost" rows="3" data-field="problem" data-ref="${esc(r.ref)}" placeholder="What's wrong in the world, in a sentence or two">${esc(r.problem ?? '')}</textarea></details>
+        <div class="f"><label>Aim</label><textarea class="ghost" rows="2" data-field="aim" data-ref="${esc(r.ref)}" placeholder="What the paper sets out to show">${esc(r.aim ?? '')}</textarea></div>
+        ${r.gap ? `<div class="f"><label>Gap (older free text)</label><input class="ghost" data-field="gap" data-ref="${esc(r.ref)}" value="${esc(r.gap)}"></div>` : ''}
+        ${detailsView(r)}
+        ${unused.length ? `<div class="sec"><div class="h">Lab questions not in this paper <span class="spacer"></span><span class="mono">${unused.length}</span></div>${unused.map((x) => `<div class="tiny"><span class="no">${esc(x.label)}</span> ${esc(x.rec?.title ?? '')}</div>`).join('')}</div>` : ''}
+      </div></section>`
+    }
+    if (r.type === T.gap) {
+      const by = m.closedBy(r)
+      return `<section class="lc-panel side">${head('Gap')}<div class="body">
+        <div class="f"><label>Short label</label><input class="ghost title-in" data-field="label" data-ref="${esc(r.ref)}" value="${esc(r.label ?? '')}" placeholder="Shown in the overview; blank uses a shortened title"></div>
+        <div class="f"><label>Points <span class="lc-muted" style="text-transform:none;letter-spacing:0">one per line, in order</span></label><textarea class="ghost pts-in" rows="3" data-field="points" data-ref="${esc(r.ref)}" placeholder="What prior work does&#10;What it leaves out&#10;Why that matters">${esc(pointsOf(r).join('\n'))}</textarea></div>
+        <details class="f sent"><summary>Sentence for the paper</summary><textarea class="ghost" rows="3" data-field="title" data-ref="${esc(r.ref)}" placeholder="What prior work doesn't do" aria-label="Gap">${esc(r.title)}</textarea></details>
+        ${checkList}
+        <div class="f"><label>Kind</label>${seg('kind', G_KIND, r.kind)}</div>
+        <div class="f"><label>Cites</label><input class="ghost mono" data-field="cites" data-ref="${esc(r.ref)}" value="${esc(r.cites ?? '')}" placeholder="Citation keys of the prior work that leaves it"></div>
+        <div class="f"><label>Closed by</label><div class="chips">${by.map((q) => `<button class="cchip" data-sel="${esc(q.ref)}" title="${esc(q.title)}"><span class="no">${esc(no.get(q.ref))}</span> ${esc(clip(q.title, 40))}</button>`).join('') || '<span class="lc-muted tiny">No question yet: open a question and tick this gap.</span>'}</div></div>
+        ${del('gap')}
+      </div></section>`
+    }
+    if (r.type === T.question) {
+      const q = r
+      const qs = m.questions(p.ref)
+      const i = qs.findIndex((x) => x.ref === q.ref)
+      const gaps = m.gaps(p.ref)
+      const closes = new Set(m.closesOf(q))
+      const cs = m.claimsFor(q)
+      const labs = m.labQuestionsOf(q)
+      const labPool = labOptions(p, (x) => x.type === LAB.question)
+      const linkable = m.allClaims(p.ref).filter(({ c }) => c.status !== 'cut' && (c.role === 'contribution' || c.role === 'main') && !cs.some((x) => x.c.ref === c.ref))
+      return `<section class="lc-panel side">${head('Question')}<div class="body">
+        <div class="f"><label>Short label</label><input class="ghost title-in" data-field="label" data-ref="${esc(q.ref)}" value="${esc(q.label ?? '')}" placeholder="Shown in the overview; blank uses a shortened title"></div>
+        <div class="f"><label>Points <span class="lc-muted" style="text-transform:none;letter-spacing:0">one per line, in order</span></label><textarea class="ghost pts-in" rows="3" data-field="points" data-ref="${esc(q.ref)}" placeholder="What we ask&#10;Under which conditions">${esc(pointsOf(q).join('\n'))}</textarea></div>
+        <details class="f sent"><summary>Sentence for the paper</summary><textarea class="ghost" rows="3" data-field="title" data-ref="${esc(q.ref)}" placeholder="The paper's question" aria-label="Question">${esc(q.title)}</textarea></details>
+        ${seg('status', Q_STATUS, q.status || 'open', Q_GLYPH)}
+        ${checkList}
+        <div class="f"><label>Verdict</label><div class="chips">${['Yes', 'Partly', 'Mixed', 'No'].map((v) => `<button class="tog${q.verdict === v ? ' on' : ''}" data-act="set" data-k="verdict" data-v="${q.verdict === v ? '' : v}" data-ref="${esc(q.ref)}">${v}</button>`).join('')}</div></div>
+        <div class="f"><label>Answer</label><textarea class="ghost" rows="2" data-field="answer" data-ref="${esc(q.ref)}" placeholder="The paper's answer, in one sentence">${esc(q.answer ?? '')}</textarea></div>
+        ${gaps.length ? `<div class="f"><label>Closes</label><div class="chips">${gaps.map((g) => `<button class="tog${closes.has(g.ref) ? ' on' : ''}" data-act="closes" data-ref="${esc(q.ref)}" data-gap="${esc(g.ref)}" aria-pressed="${closes.has(g.ref)}" title="${esc(g.title)}">${esc(no.get(g.ref))}</button>`).join('')}</div></div>` : ''}
+        <div class="sec"><div class="h">Answered by</div>
+          ${cs.filter((x) => !x.via).map(({ c }) => `<div class="r"><button class="cchip st-${esc(c.status)}" data-sel="${esc(c.ref)}"><span class="no">${esc(no.get(c.ref))}</span> ${esc(clip(c.title || c.statement, 50))} ${C_GLYPH[c.status] ?? ''}</button><button class="x" data-act="unanswer" data-claim-ref="${esc(c.ref)}" title="It doesn't answer this question">×</button></div>`).join('')}
+          ${linkable.length ? `<span class="pick"><select data-pick-qc="${esc(q.ref)}" aria-label="A claim"><option value="">+ A claim that answers it…</option>${linkable.map(({ c }) => `<option value="${esc(c.ref)}">${esc(no.get(c.ref))} ${esc(clip(c.title || c.statement, 50))}</option>`).join('')}</select><button class="lc-btn sm" data-act="answer" data-ref="${esc(q.ref)}">Link</button></span>` : ''}
+        </div>
+        ${labPool || labs.length ? `<div class="sec"><div class="h">Draws on the lab</div>
+          ${labs.map((x) => `<span class="lq"><span class="no">${esc(labName(x.ref) || '?')}</span> ${esc(clip(x.rec?.title ?? 'deleted', 40))}<button class="x" data-act="q-lab-rm" data-ref="${esc(q.ref)}" data-lab="${esc(x.ref)}" title="Remove">×</button></span>`).join('')}
+          ${labPool ? `<span class="pick"><select data-pick-lq="${esc(q.ref)}" aria-label="A lab question"><option value="">+ A lab question…</option>${labPool}</select><button class="lc-btn sm" data-act="q-lab" data-ref="${esc(q.ref)}">Link</button></span>` : ''}
+        </div>` : ''}
+        <div class="sec"><div class="chips">${seg('role', Q_ROLE, q.role || 'primary')}<span class="spacer"></span>
+          <button class="lc-btn sm" data-act="q-move" data-ref="${esc(q.ref)}" data-d="-1" title="Earlier"${i === 0 ? ' disabled' : ''}>↑</button><button class="lc-btn sm" data-act="q-move" data-ref="${esc(q.ref)}" data-d="1" title="Later"${i === qs.length - 1 ? ' disabled' : ''}>↓</button>
+          <button class="lc-btn sm danger" data-act="delete" data-ref="${esc(q.ref)}" title="Delete question">${icon('delete', 'sm')}</button></div></div>
+      </div></section>`
+    }
+    if (r.type === T.section) {
+      const cs = m.claims(r.ref).filter((c) => c.status !== 'cut')
+      return `<section class="lc-panel side">${head('Section')}<div class="body">
+        <input class="ghost title-in" data-field="title" data-ref="${esc(r.ref)}" value="${esc(r.title)}" aria-label="Section title">
+        <div class="f"><label>Kind</label>${seg('kind', S_KIND, r.kind)}</div>
+        <div class="sec"><div class="h">Claims <span class="spacer"></span><span class="mono">${cs.length}</span></div>
+          <div class="chips">${cs.map((c) => claimChip(c, no)).join('')}</div>
+          <input class="ghost" data-add="claim" data-ref="${esc(r.ref)}" placeholder="+ Claim (Enter)" aria-label="New claim"></div>
+        ${del('section')}
+      </div></section>`
+    }
+    if (r.type === T.objection) {
+      return `<section class="lc-panel side">${head('Objection')}<div class="body">
+        <textarea class="ghost title-in" rows="2" data-field="title" data-ref="${esc(r.ref)}" placeholder="What a reviewer will say" aria-label="Objection">${esc(r.title)}</textarea>
+        ${seg('status', O_STATUS, r.status)}
+        <div class="f"><label>Our answer</label><textarea class="ghost" rows="3" data-field="answer" data-ref="${esc(r.ref)}">${esc(r.answer ?? '')}</textarea></div>
+        ${del('objection')}
+      </div></section>`
+    }
+    if (r.type === T.claim) {
+      const c = r
+      const g = m.glance(c, { due: m.dueOf(p) })
+      return `<section class="lc-panel side">${head(ROLES[c.role] ?? 'Claim')}<div class="body">
+        <textarea class="ghost title-in" rows="3" data-field="statement" data-ref="${esc(c.ref)}" placeholder="The claim as it would read in the paper" aria-label="Claim">${esc(c.statement || c.title)}</textarea>
+        ${seg('status', Object.fromEntries(Object.entries(C_STATUS).filter(([k]) => k !== 'cut')), c.status, C_GLYPH)}
+        ${g.issues.length ? `<div class="warns">${g.issues.map((x) => `<span>⚠ ${esc(x.text)}</span>`).join('')}</div>` : ''}
+        <div class="tiny lc-muted mono">${g.backing.length} backing · ${g.against.length} against${g.open.length ? ` · ${g.open.length} open objection${g.open.length === 1 ? '' : 's'}` : ''}</div>
+        <button class="lc-btn" data-claim="${esc(c.ref)}">Evidence and objections ${icon('chevron_right', 'sm')}</button>
+      </div></section>`
+    }
+    return ''
   }
 
   /** Lab records to link: results and experiments, by project and question, with their labels. */
@@ -624,7 +1055,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
 
   /* ── events ── */
   const onClick = async (e) => {
-    const t = e.target.closest('[data-go],[data-act],[data-claim]')
+    const t = e.target.closest('[data-go],[data-act],[data-claim],[data-sel]')
     if (!t || !el.contains(t)) return
     const act = t.dataset.act
     if (!act && t.dataset.claim) {
@@ -633,15 +1064,22 @@ export function mountPage(el, lc, { query = {} } = {}) {
       render(); focusSoon(`.crow[data-claim="${CSS.escape(ui.sel)}"]`); return
     }
     if (!act && t.dataset.go) { e.preventDefault(); lc.ui.navigate(t.dataset.go); return }
+    if (!act && t.dataset.sel) { ui.side = ui.side === t.dataset.sel ? null : t.dataset.sel; render(); focusSoon(`[data-sel="${CSS.escape(t.dataset.sel)}"]`); return }
     const r = rec(t.dataset.ref)
     const c = rec(ui.sel)
     try {
       if (act === 'new-paper') { ui.newPaper = true; render(); focusSoon('[data-add="paper"]') }
-      else if (act === 'details') { ui.details = !ui.details; render() }
+      else if (act === 'details') { const p = paper(); if (view !== 'story') { lc.ui.navigate(href({ p: p.id, s: p.id })); return } ui.side = ui.side === p.ref ? null : p.ref; render() }
+      else if (act === 'close') { ui.side = null; render() }
+      else if (act === 'story-open') { ui.storyOpen = !ui.storyOpen; render() }
+      else if (act === 'add-mot') { ui.mot = true; render(); focusSoon('[data-field="motivation"]') }
+      else if (act === 'add-sec') { ui.adding = 'section'; ui.addKind = t.dataset.kind ?? ''; render(); focusSoon('[data-add="section"]') }
+      else if (act === 'fold') { const k = t.dataset.ref; if (ui.folded.has(k)) ui.folded.delete(k); else ui.folded.add(k); render() }
+      else if (act === 'add-gap' || act === 'add-q') { ui.adding = act === 'add-gap' ? 'gap' : 'question'; render(); focusSoon(`[data-add="${ui.adding}"]`) }
       else if (act === 'export') { ui.exportMenu = !ui.exportMenu; render() }
       else if (act === 'exp') { ui.exportMenu = false; render(); await exportSkeleton(t.dataset.fmt, t.dataset.how) }
       else if (act === 'add-claim') { ui.adding = t.dataset.ref; render(); focusSoon('[data-add="claim"]') }
-      else if (act === 'add-section') { ui.adding = 'section'; render(); focusSoon('[data-add="section"]') }
+      else if (act === 'add-section') { ui.addKind = ''; ui.adding = 'section'; render(); focusSoon('[data-add="section"]') }
       else if (act === 'set' && r) { m.update(r, { [t.dataset.k]: t.dataset.v }); render() }
       else if (act === 'cite' && r) {
         const v = el.querySelector(`[data-pick="${CSS.escape(r.ref)}"]`)?.value
@@ -674,6 +1112,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const t = e.target
     if (e.key === 'Escape') {
       if (ui.adding || ui.newPaper || ui.exportMenu) { ui.adding = null; ui.newPaper = false; ui.exportMenu = false; render(); return }
+      if (ui.side) { ui.side = null; render(); return }
     }
     // the outline: ↑/↓ between claims
     if (t.classList?.contains('crow') && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter')) {
@@ -683,6 +1122,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       if (next) { ui.sel = next.dataset.claim; render(); focusSoon(`.crow[data-claim="${CSS.escape(ui.sel)}"]`) }
       return
     }
+    if ((e.key === 'Enter' || e.key === ' ') && (t.classList?.contains('ab-row') || t.classList?.contains('gn')) && (t.dataset.sel || t.dataset.go || t.dataset.act)) { e.preventDefault(); t.click(); return }
     if (e.key !== 'Enter' || e.isComposing || !t.dataset?.add) return
     e.preventDefault()
     const v = t.value.trim()
@@ -690,7 +1130,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     try {
       const kind = t.dataset.add
       if (kind === 'paper') { const p = m.addPaper(v); ui.newPaper = false; lc.ui.navigate(href({ p: p.id })); return }
-      if (kind === 'section') { m.addSection(t.dataset.ref, v); ui.adding = null; render(); return }
+      if (kind === 'section') { m.addSection(t.dataset.ref, v, ui.addKind ?? ''); ui.adding = null; ui.addKind = ''; render(); return }
       if (kind === 'claim') { const c = m.addClaim(t.dataset.ref, v); ui.adding = null; ui.sel = c.ref; render(); focusSoon('[data-field="statement"]'); return }
       if (kind === 'gap') { m.addGap(t.dataset.ref, v); render(); focusSoon('[data-add="gap"]'); return }
       if (kind === 'question') { m.addQuestion(t.dataset.ref, v); render(); focusSoon('[data-add="question"]'); return }
