@@ -143,6 +143,41 @@ export const STYLES = `
 .lab .addx { border: 0; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; padding: 2px 0; text-align: left; }
 .lab .addx:hover { color: var(--accent); }
 .lab .addx-in { font-size: 12px; width: 100%; box-sizing: border-box; }
+/* the table view */
+.lab .tview { padding: 0 0 8px; }
+.lab .twrap { overflow-x: auto; }
+.lab .ttab { min-width: 720px; font-size: 13px; }
+.lab .tbl.ttab th { position: static; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; padding: 6px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.lab .ttab td { padding: 3px 6px; vertical-align: middle; }
+.lab .ttab tr.tq > td { border-top: 1px solid color-mix(in srgb, var(--muted) 40%, var(--border)); }
+.lab .ttab.casc tr.tq:not(.sub) > td { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.lab .ttab tr.tq:not(.sub) .w { font-weight: 600; }
+.lab .ttab tr.sel > td { background: color-mix(in srgb, var(--info) 14%, var(--surface)) !important; }
+.lab .ttab tr.sel > td:first-child { box-shadow: inset 3px 0 0 var(--info); }
+.lab .ttab tr.tx.st-abandoned, .lab .ttab tr.tq.st-dropped { opacity: .6; }
+.lab .ttab tr.also td { font-size: 12px; }
+.lab .ttab .w { width: 100%; box-sizing: border-box; }
+.lab .ttab .cellnm { display: flex; flex-direction: column; min-width: 0; }
+.lab .ttab .note { padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab .ttab .clip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.lab .rowno { border: 0; background: none; padding: 2px 0; cursor: pointer; font-size: 11.5px; text-align: left; }
+.lab .rowno:hover { text-decoration: underline; }
+.lab .rowno:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lab .cell-sel { width: 100%; font-size: 12px; cursor: pointer; }
+.lab .cell-sel.st-running, .lab .cell-sel.st-analysing, .lab .cell-sel.st-testing { color: var(--info); }
+.lab .cell-sel.st-done, .lab .cell-sel.st-answered { color: var(--accent); }
+.lab .cell-sel.st-waiting { color: var(--warn); }
+.lab .cell-date { font-size: 12px; width: 100%; box-sizing: border-box; }
+.lab .cell-date.unset:not(:focus):not(:hover) { color: transparent; }
+.lab .cell-date.unset:not(:focus)::-webkit-calendar-picker-indicator { opacity: .35; }
+.lab .cell-sel.unset { color: var(--muted); }
+.lab .addcell { text-align: right; }
+.lab .ttab tr:hover .qadd, .lab .ttab tr.sel .qadd, .lab .ttab tr:focus-within .qadd { opacity: 1; }
+.lab .ttab .qadd, .lab .ttab .qmenu { margin: 0 0 0 auto; }
+.lab .ttab .qmenu { position: relative; z-index: 1; }
+.lab .addcell:has(.qmenu) { width: auto; white-space: nowrap; }
+.lab .tsec + .tsec { margin-top: 10px; }
+.lab .th3 { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
 .lab .start { align-self: center; width: min(520px, 100%); text-align: center; padding: 24px 16px; display: flex; flex-direction: column; gap: 10px; }
 .lab .start input { font-size: 15px; padding: 8px 10px; }
 /* side panel */
@@ -205,6 +240,7 @@ export const STYLES = `
   .lab .hero .big { font-size: 26px; } .lab .hero .ttl { font-size: 18px; }
   .lab .prow { grid-template-columns: 1fr auto; } .lab .prow .rq { display: none; }
   .lab .seg { display: flex; flex-wrap: wrap; } .lab .seg button { flex: 1 0 auto; border-bottom: 1px solid var(--border); }
+  .lab .ph { flex-wrap: wrap; } .lab .ph .seg { display: inline-flex; flex-wrap: nowrap; } .lab .ph .seg button { flex: none; border-bottom: 0; }
 }
 `
 
@@ -221,6 +257,9 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const extOf = (e) => (e.rows ? 'TABLE' : (String(e.name).split('.').pop() || 'file').toUpperCase())
   const toTsv = (rows) => rows.map((r) => r.join('\t')).join('\n')
   const root = el.getRootNode()
+  // Map or table (as Strategy's Table toggle), from the URL so it lasts across projects and reloads: v=table, t=split
+  const view = query.v === 'table' ? (query.t === 'split' ? 'split' : 'cascade') : 'map'
+  const viewQ = () => (view === 'map' ? {} : { v: 'table', t: view === 'split' ? 'split' : '' })
   const ui = { sel: null, reveal: new Set(), draft: null, showEv: true, more: false, newProject: false, addingX: null, addingSub: null, menu: null }
   const byId = (type, id) => (id ? lc.data.list(type).find((r) => r.id === id) ?? null : null)
   const rec = (ref) => (ref ? lc.data.get(ref) : null)
@@ -246,7 +285,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
   /* ── pieces ── */
   const tabs = (p) => `<nav class="tabs" aria-label="Research projects">
     <button class="tab${p ? '' : ' on'}" data-go="${href({ all: '1' })}">${icon('grid_view')}All projects</button>
-    ${projects().map((pp, i) => { const g = progress(pp); return `<button class="tab${p?.id === pp.id ? ' on' : ''}" data-go="${esc(href({ p: pp.id }))}"><span class="dot">●</span><span class="mono">RP-${pad(i + 1)}</span> ${esc(pp.title)} <span class="pct mono">${g.answered}/${g.total}</span></button>` }).join('')}
+    ${projects().map((pp, i) => { const g = progress(pp); return `<button class="tab${p?.id === pp.id ? ' on' : ''}" data-go="${esc(href({ p: pp.id, ...viewQ() }))}"><span class="dot">●</span><span class="mono">RP-${pad(i + 1)}</span> ${esc(pp.title)} <span class="pct mono">${g.answered}/${g.total}</span></button>` }).join('')}
     ${ui.newProject ? '<span class="tab"><input class="ghost" data-add="project" placeholder="Project name… (Enter)" aria-label="New project"></span>' : `<button class="tab add" data-act="new-project">+ New project</button>`}
   </nav>`
   function progress(p) {
@@ -335,6 +374,75 @@ export function mountPage(el, lc, { query = {} } = {}) {
     }).join('')
     return `${projNode}<div class="lane">Research questions · RQ → experiments · EX</div><div class="cols">${cols}</div>
       ${ui.addingQ ? `<input class="ghost addx-in" style="max-width:420px" data-add="question" data-ref="${esc(p.ref)}" placeholder="Research question… (Enter)" aria-label="New research question">` : ''}`
+  }
+
+  /**
+   * The table view, as Strategy's goal tables: Cascade (one table in the map's order, sub-questions and experiments
+   * indented under their question) or Decomposed (a table of questions, then one of experiments with a filter).
+   * Titles, statuses, dates and outcomes edit in place; the number opens the item's panel.
+   */
+  function tableView(p) {
+    const no = numbers(p)
+    const qs = m.questions(p.ref)
+    const sel = (r) => (ui.sel === r.ref ? ' sel' : '')
+    const num = (r, extra = '') => `<button class="rowno mono no" data-sel="${esc(r.ref)}" title="Open ${esc(no.get(r.ref) ?? '')}">${extra}${esc(no.get(r.ref) ?? '')}</button>`
+    const title = (r, label) => `<input class="ghost w" data-field="title" data-ref="${esc(r.ref)}" value="${esc(r.title)}" aria-label="${esc(label)}">`
+    const opts = (map, v) => Object.entries(map).map(([k, t]) => `<option value="${k}"${(v ?? '') === k ? ' selected' : ''}>${esc(t)}</option>`).join('')
+    const qStatus = (q) => `<select class="ghost cell-sel st-${esc(q.status)}" data-field="status" data-ref="${esc(q.ref)}" aria-label="Status of ${esc(no.get(q.ref))}">${opts(Q_STATUS, q.status)}</select>`
+    const xStat = (x) => `<select class="ghost cell-sel st-${esc(x.status)}" data-field="status" data-ref="${esc(x.ref)}" aria-label="Status of ${esc(no.get(x.ref))}">${opts(X_STATUS, x.status)}</select>`
+    const date = (x, k) => `<input type="date" class="ghost mono cell-date${x[k] ? '' : ' unset'}${k === 'due' && isOpen(x) ? ` ${due(x.due)?.cls ?? ''}` : ''}" data-field="${k}" data-ref="${esc(x.ref)}" value="${esc(x[k] ?? '')}" aria-label="${k === 'due' ? 'Due' : 'Start'} of ${esc(no.get(x.ref))}">`
+    const outc = (x) => `<select class="ghost cell-sel${x.outcome ? '' : ' unset'}" data-field="outcome" data-ref="${esc(x.ref)}" aria-label="Outcome of ${esc(no.get(x.ref))}">${opts({ '': '—', supports: 'Supports', refutes: 'Refutes', inconclusive: 'Inconclusive' }, x.outcome)}</select>`
+    const results = (n) => (n ? `<span class="lc-muted mono">${icon('image', 'sm')}${n}</span>` : '')
+    const qNote = (q) => {
+      const gl = questionGlance(m, q)
+      if (gl.needsEvidence) return '<span class="lc-warn">! needs evidence</span>'
+      if (gl.openSubs) return '<span class="lc-warn">! sub-question open</span>'
+      if (q.answer) return `<span class="lc-muted clip" title="${esc(q.answer)}">${esc(q.answer)}</span>`
+      return gl.subs ? `<span class="lc-muted mono">${gl.subsAnswered}/${gl.subs} sub answered</span>` : ''
+    }
+    const xNote = (x) => [x.status === 'waiting' && x.waitingOn ? `waiting on ${x.waitingOn}` : '', x.jobs ? `jobs ${x.jobs}` : '', m.alsoFor(x).length ? `also ${m.alsoFor(x).map((r) => no.get(r)).join(', ')}` : ''].filter(Boolean).join(' · ')
+    const add = (q, sub) => {
+      if (sub) return `<button class="qadd" data-act="add-x" data-ref="${esc(q.ref)}" title="Add an experiment (E)" aria-label="Add an experiment to ${esc(no.get(q.ref))}">+</button>`
+      if (ui.menu !== q.ref) return `<button class="qadd" data-act="menu" data-ref="${esc(q.ref)}" title="Add an experiment (E) or a sub-question (S)" aria-label="Add to ${esc(no.get(q.ref))}" aria-haspopup="menu">+</button>`
+      return `<span class="qmenu" role="menu"><button role="menuitem" data-act="add-x" data-ref="${esc(q.ref)}">Experiment <kbd>E</kbd></button><button role="menuitem" data-act="add-sub" data-ref="${esc(q.ref)}">Sub-question <kbd>S</kbd></button></span>`
+    }
+    const addRow = (q, kind, depth) => ((kind === 'x' ? ui.addingX : ui.addingSub) === q.ref
+      ? `<tr class="addrow"><td></td><td colspan="6" style="padding-left:${6 + depth * 18}px"><input class="ghost addx-in" data-add="${kind === 'x' ? 'experiment' : 'question'}" data-ref="${esc(q.ref)}" placeholder="${kind === 'x' ? 'Experiment name' : 'Sub-question'}… (Enter · Esc)" aria-label="New ${kind === 'x' ? 'experiment' : 'sub-question'} under ${esc(no.get(q.ref))}"></td></tr>` : '')
+    const addQ = ui.addingQ ? `<div style="padding:8px 12px"><input class="ghost addx-in" style="max-width:420px" data-add="question" data-ref="${esc(p.ref)}" placeholder="Research question… (Enter)" aria-label="New research question"></div>` : ''
+
+    if (view === 'cascade') {
+      const xRow = (x, depth) => `<tr class="tx st-${esc(x.status)}${sel(x)}"><td>${num(x)}</td>
+        <td style="padding-left:${6 + depth * 18}px"><div class="cellnm">${title(x, `Title of ${no.get(x.ref)}`)}${xNote(x) ? `<div class="tiny lc-muted note">${esc(xNote(x))}</div>` : ''}</div></td>
+        <td>${xStat(x)}</td><td>${date(x, 'due')}</td><td>${outc(x)}</td><td>${results(m.evidence(x.ref).length)}</td><td></td></tr>`
+      const alsoRow = (x, depth) => `<tr class="tx also${sel(x)}"><td>${num(x, '↳ ')}</td><td style="padding-left:${6 + depth * 18}px" colspan="5"><span class="lc-muted">${esc(x.title)}</span> <span class="tiny lc-muted">· under ${esc(no.get(m.parentRef(x)) ?? '')}, also answers this</span></td><td></td></tr>`
+      const qRow = (q, depth) => `<tr class="tq${depth ? ' sub' : ''} st-${esc(q.status)}${sel(q)}"><td>${num(q)}</td>
+        <td style="padding-left:${6 + depth * 18}px"><div class="cellnm">${title(q, `Question ${no.get(q.ref)}`)}<div class="tiny note">${qNote(q)}</div></div></td>
+        <td>${qStatus(q)}</td><td></td><td></td><td>${results(m.supporting(q.ref).length)}</td><td class="addcell">${add(q, depth > 0)}</td></tr>`
+      const block = (q, depth) => [qRow(q, depth), ...m.experiments(q.ref).map((x) => xRow(x, depth + 1)), addRow(q, 'x', depth + 1), ...m.alsoExperiments(q.ref).map((x) => alsoRow(x, depth + 1))].join('')
+      const body = qs.map((q) => block(q, 0) + m.subQuestions(q.ref).map((sq) => block(sq, 1)).join('') + addRow(q, 'sub', 1)).join('')
+      return `<div class="twrap"><table class="tbl ttab casc"><thead><tr><th style="width:74px">No.</th><th>Question / experiment</th><th style="width:130px">Status</th><th style="width:128px">Due</th><th style="width:118px">Outcome</th><th style="width:46px" title="Results (figures, tables, files)">Res.</th><th style="width:34px"></th></tr></thead><tbody>${body}</tbody></table></div>${addQ}`
+    }
+
+    // Decomposed: questions, then experiments (filtered to one question if asked)
+    const allQ = m.allQuestions(p.ref)
+    const qBody = qs.map((q) => [q, ...m.subQuestions(q.ref)]).flat().map((q) => {
+      const sub = m.isSub(q)
+      const xs = m.experiments(q.ref)
+      return `<tr class="tq${sub ? ' sub' : ''} st-${esc(q.status)}${sel(q)}"><td>${num(q)}</td>
+        <td style="padding-left:${sub ? 24 : 6}px"><div class="cellnm">${title(q, `Question ${no.get(q.ref)}`)}<div class="tiny note">${qNote(q)}</div></div></td>
+        <td>${qStatus(q)}</td><td class="mono tiny">${xs.length ? `${xs.filter((x) => !isOpen(x)).length}/${xs.length} done` : '<span class="lc-muted">none</span>'}</td><td>${results(m.supporting(q.ref).length)}</td><td class="addcell">${add(q, sub)}</td></tr>${addRow(q, 'x', sub ? 2 : 1)}${sub ? '' : ''}`
+    }).join('') + qs.map((q) => addRow(q, 'sub', 1)).join('')
+    const f = ui.tfilter && allQ.some((q) => q.ref === ui.tfilter) ? ui.tfilter : ''
+    const inF = (q) => !f || q.ref === f || m.parentRef(q) === f
+    const xs = allQ.filter(inF).flatMap((q) => m.experiments(q.ref))
+    const xBody = xs.map((x) => `<tr class="tx st-${esc(x.status)}${sel(x)}"><td>${num(x)}</td>
+        <td><div class="cellnm">${title(x, `Title of ${no.get(x.ref)}`)}${xNote(x) ? `<div class="tiny lc-muted note">${esc(xNote(x))}</div>` : ''}</div></td>
+        <td class="mono tiny lc-muted">${esc(no.get(m.parentRef(x)) ?? '')}</td><td>${xStat(x)}</td><td>${date(x, 'start')}</td><td>${date(x, 'due')}</td><td>${outc(x)}</td><td>${results(m.evidence(x.ref).length)}</td></tr>`).join('')
+    return `<div class="tsec"><div class="th3 mono">Research questions <span class="lc-muted">${allQ.length}</span></div>
+      <div class="twrap"><table class="tbl ttab"><thead><tr><th style="width:74px">No.</th><th>Question</th><th style="width:130px">Status</th><th style="width:96px">Experiments</th><th style="width:46px" title="Results backing it">Res.</th><th style="width:34px"></th></tr></thead><tbody>${qBody}</tbody></table></div>${addQ}</div>
+      <div class="tsec"><div class="th3 mono">Experiments <span class="lc-muted">${xs.length}</span><span class="spacer"></span>
+        <select class="tiny" data-act="tfilter" aria-label="Show experiments of"><option value="">All questions</option>${allQ.map((q) => `<option value="${esc(q.ref)}"${f === q.ref ? ' selected' : ''}>${esc(no.get(q.ref))}${m.isSub(q) ? '' : ' (with subs)'}</option>`).join('')}</select></div>
+      <div class="twrap"><table class="tbl ttab"><thead><tr><th style="width:74px">No.</th><th>Experiment</th><th style="width:60px">Under</th><th style="width:130px">Status</th><th style="width:128px">Start</th><th style="width:128px">Due</th><th style="width:118px">Outcome</th><th style="width:46px">Res.</th></tr></thead><tbody>${xBody || '<tr><td></td><td colspan="7" class="lc-muted">No experiments yet: + on a question adds one.</td></tr>'}</tbody></table></div></div>`
   }
 
   function sideView(p) {
@@ -502,11 +610,14 @@ export function mountPage(el, lc, { query = {} } = {}) {
       </header>
       <div class="work${side ? ' with-side' : ''}">
         <section class="lc-panel">
-          <div class="ph">${icon('account_tree', 'lc-ok')}<h2>Research map</h2><span class="spacer"></span>
-            <button class="lc-btn sm${ui.showEv ? ' btn-on' : ''}" data-act="toggle-ev" title="Show evidence thumbnails on experiments">${icon('image', 'sm')} Evidence</button>
+          <div class="ph">${icon(view === 'map' ? 'account_tree' : 'table_rows', 'lc-ok')}<h2>Research ${view === 'map' ? 'map' : 'table'}</h2>
+            <div class="seg" role="group" aria-label="View"><button class="${view === 'map' ? 'on' : ''}" aria-pressed="${view === 'map'}" data-act="view" data-v="map" title="Questions as columns, experiments under them">Map</button><button class="${view !== 'map' ? 'on' : ''}" aria-pressed="${view !== 'map'}" data-act="view" data-v="${view === 'split' ? 'split' : 'cascade'}" title="Everything as rows you can edit in place">Table</button></div>
+            ${view !== 'map' ? `<div class="seg" role="group" aria-label="Table layout"><button class="${view === 'cascade' ? 'on' : ''}" aria-pressed="${view === 'cascade'}" data-act="view" data-v="cascade" title="One table, sub-questions and experiments indented under their question">Cascade</button><button class="${view === 'split' ? 'on' : ''}" aria-pressed="${view === 'split'}" data-act="view" data-v="split" title="A table of questions and a table of experiments">Decomposed</button></div>` : ''}
+            <span class="spacer"></span>
+            ${view === 'map' ? `<button class="lc-btn sm${ui.showEv ? ' btn-on' : ''}" data-act="toggle-ev" title="Show evidence thumbnails on experiments">${icon('image', 'sm')} Evidence</button>` : ''}
             <button class="lc-btn sm" data-act="add-q">+ RQ</button>
           </div>
-          <div class="canvas">${mapView(p)}</div>
+          ${view === 'map' || !m.questions(p.ref).length ? `<div class="canvas board">${mapView(p)}</div>` : `<div class="board tview">${tableView(p)}</div>`}
         </section>
         ${side}
       </div>
@@ -633,13 +744,19 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const t = e.target.closest('[data-go],[data-act],[data-sel],[data-reveal]')
     if (!t || !el.contains(t)) return
     if (t.dataset.go) { e.preventDefault(); lc.ui.navigate(t.dataset.go); return }
-    if (t.dataset.sel) { ui.sel = ui.sel === t.dataset.sel && t.classList.contains('node') ? null : t.dataset.sel; ui.draft = null; ui.menu = null; render(); if (ui.sel) focusSoon(`.canvas .node[data-sel="${CSS.escape(ui.sel)}"]`); return }
+    if (t.dataset.sel) { ui.sel = ui.sel === t.dataset.sel && (t.classList.contains('node') || t.classList.contains('rowno')) ? null : t.dataset.sel; ui.draft = null; ui.menu = null; render(); focusCard(ui.sel); return }
     if (t.dataset.reveal) { const r = rec(t.dataset.ref); ui.reveal.add(`${r.id}:${t.dataset.reveal}`); render(); focusSoon(`[data-field="${t.dataset.reveal}"][data-ref="${CSS.escape(r.ref)}"]`); return }
     const act = t.dataset.act
     const r = rec(t.dataset.ref)
     try {
       if (act === 'new-project') { ui.newProject = true; render(); focusSoon('[data-add="project"]') }
-      else if (act === 'add-q') { ui.addingQ = true; render(); focusSoon('.canvas [data-add="question"]') }
+      else if (act === 'add-q') { ui.addingQ = true; render(); focusSoon(`.board [data-add="question"][data-ref="${CSS.escape(project()?.ref ?? '')}"]`) }
+      else if (act === 'view') {
+        const v = t.dataset.v
+        if (v === view) return
+        const s = rec(ui.sel)
+        lc.ui.navigate(href({ p: project()?.id, s: s && s.type !== T.project ? s.id : '', ...(v === 'map' ? {} : { v: 'table', t: v === 'split' ? 'split' : '' }) }))
+      }
       else if (act === 'menu') { ui.menu = ui.menu === t.dataset.ref ? null : t.dataset.ref; render(); focusSoon('.qmenu button') }
       else if (act === 'add-sub') startAdd('sub', t.dataset.ref)
       else if (act === 'also' && r) { m.toggleAlso(r, t.dataset.q); render() }
@@ -673,10 +790,10 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (kind === 'sub' && m.isSub(q)) kind = 'x' // one level deep: under a sub-question, + means an experiment
     ui.menu = null; ui.addingX = kind === 'x' ? ref : null; ui.addingSub = kind === 'sub' ? ref : null
     render()
-    focusSoon(`.canvas [data-add="${kind === 'x' ? 'experiment' : 'question'}"][data-ref="${CSS.escape(ref)}"]`)
+    focusSoon(`.board [data-add="${kind === 'x' ? 'experiment' : 'question'}"][data-ref="${CSS.escape(ref)}"]`)
   }
   /** Back to the card the person was on (after Esc or adding), so the keys keep working. */
-  const focusCard = (ref) => { if (ref) focusSoon(`.canvas .node[data-sel="${CSS.escape(ref)}"]`) }
+  const focusCard = (ref) => { if (ref) focusSoon(`.board :is(.node, .rowno)[data-sel="${CSS.escape(ref)}"]`) }
   const onKey = (e) => {
     const t = e.target
     if (e.key === 'Escape' && ui.draft) { ui.draft = null; render(); return }
@@ -686,13 +803,13 @@ export function mountPage(el, lc, { query = {} } = {}) {
       if (ui.sel) { ui.sel = null; render(); return }
     }
     // on a card of the map: E adds an experiment, S a sub-question; arrows move between cards
-    const card = t.classList?.contains('node') && t.closest?.('.canvas') ? t : null
+    const card = (t.classList?.contains('node') || t.classList?.contains('rowno')) && t.closest?.('.board') ? t : null
     if (card && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const r = rec(card.dataset.sel)
       const k = e.key.toLowerCase()
       if (r?.type === T.question && (k === 'e' || k === 's')) { e.preventDefault(); ui.sel = r.ref; startAdd(k === 'e' ? 'x' : 'sub', r.ref); return }
       if (['arrowdown', 'arrowup', 'arrowleft', 'arrowright'].includes(k)) {
-        const cards = [...el.querySelectorAll('.canvas .node[data-sel]:not(.proj)')]
+        const cards = [...el.querySelectorAll('.board :is(.node, .rowno)[data-sel]:not(.proj)')]
         const i = cards.indexOf(card)
         let next = null
         if (k === 'arrowdown' || k === 'arrowup') next = cards[i + (k === 'arrowdown' ? 1 : -1)]
@@ -734,6 +851,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const t = e.target
     try {
       if (t.dataset?.upload) { upload(t.dataset.upload, t.files); return }
+      if (t.dataset?.act === 'tfilter') { ui.tfilter = t.value; render(); return }
       const r = rec(t.dataset?.ref)
       if (!r) return
       if (t.dataset.field) { m.update(r, { [t.dataset.field]: t.value }); dirty = true }
