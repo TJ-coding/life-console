@@ -156,7 +156,7 @@ test("paper: the agents' brief runs the checks, with the lab's records live", ()
   ] })
   assert.throws(() => changeData(state, { pkg: 'tj/paper', reads: new Set(['lab']), resolve: res, known: knownFields(cfg), changes: [{ op: 'update', ref: m.allClaims(p.ref)[0].c.ref, fields: { strenght: 'shows' } }] }), /strenght/)
   const b = brief(state, { pkg: 'tj/paper', cfg, others, ms: MS })
-  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nOpen claims/)
+  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d\)\n {2}Contributions: none yet\n {2}Exhibits: main 0 · appendix 0\n\nOpen claims/)
   assert.match(b, /- P-01 C4\.1 #\w+ Dynamics help: wording too strong: "shows" with no CI given/)
   assert.match(b, /- P-01 C4\.1 #\w+ Dynamics help: contradicted, and not addressed[^\n]*: lab EX1c\.1 #\w+ "Against own b0 in JS" \(done; outcome refutes\)/)
   assert.match(b, /- P-01 C4\.2 #\w+ Every row: backed only by results that are inconclusive or refute it: lab EX1b\.1/)
@@ -177,4 +177,57 @@ test("paper: the agents' brief runs the checks, with the lab's records live", ()
   m.update(m.get(p.ref), { maxMain: '1' })
   assert.match(brief(state, { pkg: 'tj/paper', cfg, others, ms: MS }), /P-01 #\w+ ACL paper: more main-text exhibits than the budget \(2 of 1\)/)
   void e
+})
+
+test('paper: writing date from the plan, the head, CI and pending contradictions, notes, broken links cleared', () => {
+  const { state, m, p, fig, ex1b3, ex1c1, door } = setup()
+  const others = [{ pkg: 'tj/lab', title: 'Research lab', cfg: cleanBrief(LAB_BRIEF) }, { pkg: 'tj/paper', title: 'Paper', cfg: cleanBrief(BRIEF) }]
+  const cfg = cleanBrief(BRIEF)
+  const res = (r) => resolveForeign(state, others, r)?.ref ?? r
+  const run = (changes) => changeData(state, { pkg: 'tj/paper', reads: new Set(['lab']), resolve: res, known: knownFields(cfg), changes })
+  const results = m.sections(p.ref).find((s) => s.kind === 'results')
+  const intro = m.sections(p.ref)[0]
+  // the goal names the plan's milestone: the brief has the date with no page opened (due stays empty)
+  run([{ op: 'update', ref: p.ref, fields: { goal: 'P-W-ACL', maxMain: '6' } }])
+  assert.equal(m.get(p.ref).due, undefined)
+  run([
+    { op: 'create', type: 'Claim', as: 'k', fields: { title: 'Gain', statement: 'Most of the gain…', role: 'contribution', strength: 'suggests', status: 'backed', order: 1 } },
+    { op: 'link', from: '$k', link: 'partOf', to: intro.ref },
+    { op: 'create', type: 'Claim', as: 'c', fields: { title: 'Dynamics help', statement: 'Dynamics beat no-dynamics', role: 'main', strength: 'shows', status: 'draft', order: 1 } },
+    { op: 'link', from: '$c', link: 'partOf', to: results.ref },
+    { op: 'link', from: '$c', link: 'serves', to: '$k' },
+    { op: 'link', from: 'lab:EX1a.1 Figure 1', link: 'supports', to: '$c' },
+    { op: 'link', from: 'lab:EX1b.2', link: 'contradicts', to: '$c', note: 'may not hold on rows 25-36' },
+  ])
+  m.addExhibit(results.ref, fig.ref, 'main')
+  const b = brief(state, { pkg: 'tj/paper', cfg, others, ms: MS })
+  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d, from P-W-ACL\)\n {2}Contributions: C1\.1 backed\n {2}Exhibits: main 1 \/ 6 · appendix 0\n\nOpen claims/)
+  // a running experiment contradicting is pending, not a firm contradiction; "shows" with a supporting result but no CI
+  assert.match(b, /C4\.1 #\w+ Dynamics help: contradicted \(pending\): a run that isn't finished may disagree: lab EX1b\.2 #\w+ "Rerun exps 25-36" \(planned; no due date\)\n/)
+  assert.match(b, /⇄ contradicts ← lab EX1b\.2 #\w+ "Rerun exps 25-36" \(planned; no due date\) — note: "may not hold on rows 25-36"/)
+  assert.doesNotMatch(b, /Dynamics help: contradicted, and not addressed/)
+  assert.match(b, /Dynamics help: wording too strong: "shows" with no CI given/)
+  const c = m.allClaims(p.ref).find(({ c: x }) => x.title === 'Dynamics help').c
+  assert.deepEqual(m.glance(c).issues.map((i) => i.kind).sort(), ['ci', 'pending'])
+  assert.equal(m.evidenceOf(c).find((x) => x.p === 'contradicts').l.note, 'may not hold on rows 25-36')
+  // CI asked for on its own, also with no supporting result
+  m.uncite(c, fig.ref, 'supports')
+  assert.deepEqual(m.glance(m.get(c.ref)).issues.map((i) => i.kind).sort(), ['ci', 'gap', 'pending', 'wording'])
+  // the lab deletes a needed experiment (forced): the link stays broken; unlink it by the dead #id, or clear them all
+  run([{ op: 'link', from: 'lab:EX1c.1', link: 'blocks', to: c.ref }, { op: 'link', from: 'lab:EX1b.2', link: 'blocks', to: c.ref }])
+  door.as('tj/lab').delete(ex1c1.ref)
+  door.as('tj/lab').delete(ex1b3.ref)
+  const bb = brief(state, { pkg: 'tj/paper', cfg, others, ms: MS })
+  const dead = new RegExp(`\\[deleted \\d{4}-\\d\\d-\\d\\d, was #${ex1c1.id.slice(0, 4)}\\] \\(remove it`)
+  assert.match(bb, dead)
+  assert.match(run([{ op: 'unlink', from: `lab:#${ex1c1.id.slice(0, 4)}`, link: 'blocks', to: c.ref }]), /Unlinked the broken link/)
+  assert.doesNotMatch(brief(state, { pkg: 'tj/paper', cfg, others, ms: MS }), dead)
+  assert.match(run([{ op: 'clear_broken', ref: c.ref }]), /Removed 2 links to deleted records/, 'blocks and contradicts from EX1b.2')
+  assert.equal(state.relations.filter((l) => l.broken).length, 0)
+  // on the page: × on a broken row removes it too
+  m.cite(m.get(c.ref), fig.ref, 'supports')
+  door.as('tj/lab').delete(fig.ref)
+  const broken = m.evidenceOf(m.get(c.ref)).find((x) => x.broken)
+  m.uncite(m.get(c.ref), broken.ref, broken.p)
+  assert.equal(m.evidenceOf(m.get(c.ref)).filter((x) => x.broken).length, 0)
 })

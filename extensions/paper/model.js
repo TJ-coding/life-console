@@ -157,16 +157,20 @@ export function makeModel(lc) {
       })
     },
     /** Link a lab record to a claim: supports, contradicts or blocks (the claim needs it); about for a question. */
-    cite(c, labRef, p) {
-      if (p === 'about') d.relate(c.ref, 'about', labRef)
-      else d.relate(labRef, p, c.ref)
+    cite(c, labRef, p, opts) {
+      if (p === 'about') d.relate(c.ref, 'about', labRef, opts)
+      else d.relate(labRef, p, c.ref, opts)
     },
+    /** Say why a link holds ('' clears it). */
+    note(c, labRef, p, note) { m.cite(c, labRef, p, { note }) },
     uncite(c, labRef, p) {
       if (p === 'about') d.unrelate(c.ref, 'about', labRef)
       else d.unrelate(labRef, p, c.ref)
     },
     /** Linking again re-pins it: "I've looked at it since it changed". */
     recheck(c, labRef, p) { m.cite(c, labRef, p) },
+    /** Remove every link of a claim whose lab record was deleted. */
+    clearBroken(c) { for (const x of m.evidenceOf(c)) if (x.broken) m.uncite(c, x.ref, x.p) },
     /** The contribution a main claim serves (a claim ref), and the main claims behind a contribution. */
     servesOf: (c) => d.links(c.ref).find((l) => l.s === c.ref && l.p === 'serves' && typeOf(l.o) === T.claim)?.o ?? null,
     behind: (c) => d.links(c.ref).filter((l) => l.o === c.ref && l.p === 'serves' && typeOf(l.s) === T.claim).map((l) => get(l.s)).filter(Boolean),
@@ -185,7 +189,11 @@ export function makeModel(lc) {
       const ev = m.evidenceOf(c)
       const live = ev.filter((x) => x.rec && !x.broken)
       const backing = live.filter((x) => x.p === 'supports')
-      const against = live.filter((x) => x.p === 'contradicts')
+      // a contradiction from a run that isn't finished is pending: it may disagree, it doesn't yet
+      const runOf = (r) => (r.type === LAB.evidence ? get(parentRef(r)) : r)
+      const settled = (x) => { const r = runOf(x.rec); return !r || r.type !== LAB.experiment || X_CLOSED.has(r.status) }
+      const against = live.filter((x) => x.p === 'contradicts' && settled(x))
+      const pending = live.filter((x) => x.p === 'contradicts' && !settled(x))
       const needs = live.filter((x) => x.p === 'blocks' && !X_CLOSED.has(x.rec.status))
       const open = m.objections(c.ref).filter((o) => (o.status || 'open') === 'open')
       const issues = []
@@ -196,9 +204,10 @@ export function makeModel(lc) {
         else if (backing.length && !strong.length) issues.push({ kind: 'weak', text: 'backed only by results that are inconclusive or refute it' })
       }
       if (counts && against.length && !m.objections(c.ref).some((o) => o.status === 'answered' || o.status === 'conceded')) issues.push({ kind: 'contradicted', text: `contradicted by ${against.length} result${against.length === 1 ? '' : 's'}, not yet addressed (answer it in an objection, or say it as a limitation)` })
+      if (counts && pending.length) issues.push({ kind: 'pending', text: `contradicted (pending): ${pending.map((x) => x.rec.title).join('; ')} isn't finished and may disagree` })
       if (counts && (c.strength || 'shows') === 'shows' && NEEDS_EVIDENCE.includes(c.role || 'main')) {
         if (!strong.length) issues.push({ kind: 'wording', text: 'says "shows" with no backing result whose outcome is supports', fix: 'suggests' })
-        else if (!String(c.ci ?? '').trim()) issues.push({ kind: 'ci', text: 'says "shows" with no CI given (one that excludes 0)', fix: 'suggests' })
+        if (!String(c.ci ?? '').trim()) issues.push({ kind: 'ci', text: 'says "shows" with no CI given (one that excludes 0)', fix: 'suggests' })
       }
       for (const x of ev) if (x.broken) issues.push({ kind: 'broken', text: `cites a deleted lab record: ${x.broken.title}` })
       for (const x of ev) if (x.stale.length) issues.push({ kind: 'stale', text: `${x.rec.title ?? x.ref}: ${x.stale.join(', ')} changed since it was linked`, ref: x.ref, p: x.p })
@@ -208,7 +217,7 @@ export function makeModel(lc) {
       }
       if (counts && open.length) issues.push({ kind: 'objection', text: `${open.length} reviewer objection${open.length === 1 ? '' : 's'} still open` })
       if (counts && c.role === 'contribution' && !m.behind(c).some((x) => x.role === 'main' && x.status !== 'cut')) issues.push({ kind: 'contribution', text: 'no main claim behind it (link one: main claim serves this contribution)' })
-      return { backing, against, needs, open, issues, suggest: issues.find((i) => i.fix)?.fix ?? '' }
+      return { backing, against, pending, needs, open, issues, suggest: issues.find((i) => i.fix)?.fix ?? '' }
     },
     /** The status the evidence points to (the person sets it; the page offers this). */
     suggestedStatus(c) {

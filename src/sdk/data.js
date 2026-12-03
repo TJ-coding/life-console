@@ -224,7 +224,8 @@ export function createDataDoor({ getState, taxonomy: taxonomyIn, now = () => new
       return true
     }
 
-    function relate(from, link, to) {
+    /** opts.note: a short note on the link (why it holds); relating again with a note replaces it, '' clears it. */
+    function relate(from, link, to, opts = {}) {
       if (!tax().linkBase(link)) throw new DataError(`unknown link ${link}: use one of the standard links or a kind of one`)
       const s = doc()
       const sRef = stableRef(from)
@@ -237,19 +238,25 @@ export function createDataDoor({ getState, taxonomy: taxonomyIn, now = () => new
       // linking again re-pins it ("I've looked at it since")
       const far = [target, source].find((h) => h?.store === 'entities' && isForeignType(h.type, ns))
       const pin = far && !core ? pinOf(far.rec) : null
+      const note = typeof opts?.note === 'string' ? opts.note.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined
       const had = s.relations.find((l) => l.s === sRef && l.p === link && l.o === oRef)
       if (had) {
-        if (pin) { had.pin = pin; delete had.broken; log(by, 'relate', `${sRef} ${link} ${oRef}`); emit('record.changed', { op: 'relate', type: 'link', id: sRef, by }) }
+        const noted = note !== undefined && (had.note ?? '') !== note
+        if (noted) { if (note) had.note = note; else delete had.note }
+        if (pin) { had.pin = pin; delete had.broken }
+        if (pin || noted) { log(by, 'relate', `${sRef} ${link} ${oRef}`); emit('record.changed', { op: 'relate', type: 'link', id: sRef, by }) }
         return true
       }
-      s.relations.push({ id: randomId(12), s: sRef, p: link, o: oRef, by, at: now(), ...(pin ? { pin } : {}) })
+      s.relations.push({ id: randomId(12), s: sRef, p: link, o: oRef, by, at: now(), ...(pin ? { pin } : {}), ...(note ? { note } : {}) })
       log(by, 'relate', `${sRef} ${link} ${oRef}`)
       emit('record.changed', { op: 'relate', type: 'link', id: sRef, by })
       return true
     }
     function unrelate(from, link, to) {
       const s = doc()
-      const sRef = stableRef(from)
+      // either end may be gone: a broken link (its far record deleted) is removed by the ref it had
+      let sRef = from
+      try { sRef = stableRef(from) } catch { /* a deleted source */ }
       let oRef = to
       try { oRef = tax().tags[to] ? to : stableRef(to) } catch { /* a deleted target */ }
       const before = s.relations.length

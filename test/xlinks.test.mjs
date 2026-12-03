@@ -115,7 +115,7 @@ test('MCP changes: a link into a declared extension, pinned; deleting a cited re
   const del = (force) => changeData(state, { pkg: 'tj/lab', resolve: (r) => r, describe: crossLinks(state, { pkg: 'tj/lab', others }).describe, changes: [{ op: 'delete', ref: ev.ref, ...(force ? { force: true } : {}) }] })
   assert.throws(() => del(false), /is linked from another extension: paper C1 #\w+ "Dynamics help" \(draft\) \(supports\)\. Nothing was deleted/)
   assert.match(del(true), /1 link from other extensions kept, marked broken/)
-  assert.match(brief(state, { pkg: 'tj/paper', cfg: PAPER_BRIEF, others }), /a link to a deleted record: supports ← lab Evidence "JS by cutoff" \[deleted \d{4}-\d\d-\d\d\]/)
+  assert.match(brief(state, { pkg: 'tj/paper', cfg: PAPER_BRIEF, others }), /a link to a deleted record: supports ← lab Evidence "JS by cutoff" \[deleted \d{4}-\d\d-\d\d, was #\w{4}\] \(remove it/)
 })
 
 test('registry: a version that reads another extension waits for the person', () => {

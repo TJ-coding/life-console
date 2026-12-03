@@ -27,7 +27,7 @@ const C_GLYPH = { draft: '·', backed: '✔', weak: '~', contested: '⚠', cut: 
 const cStatus = (c) => `<span class="st st-${esc(c.status)}" title="${esc(C_STATUS[c.status] ?? c.status)}">${C_GLYPH[c.status] ?? ''} ${esc(C_STATUS[c.status] ?? c.status)}</span>`
 const OUT_GLYPH = { supports: '<span class="lc-ok" title="Outcome: supports">✓</span>', refutes: '<span class="lc-danger" title="Outcome: refutes">✗</span>', inconclusive: '<span class="lc-warn" title="Outcome: inconclusive">~</span>' }
 const RISK = {
-  gap: ['help', 'No evidence'], weak: ['trending_down', 'Weak backing'], contradicted: ['compare_arrows', 'Contradicted'], wording: ['format_size', 'Wording too strong'],
+  gap: ['help', 'No evidence'], pending: ['hourglass_top', 'Contradicted (pending)'], weak: ['trending_down', 'Weak backing'], contradicted: ['compare_arrows', 'Contradicted'], wording: ['format_size', 'Wording too strong'],
   ci: ['format_size', 'Wording too strong'], stale: ['update', 'Changed since linked'], broken: ['link_off', 'Deleted evidence'], needs: ['science', 'Needs an experiment'],
   late: ['event_busy', 'Not due before writing'], objection: ['forum', 'Open objections'], contribution: ['flag', 'Contribution unsupported'], venue: ['checklist', 'Venue checklist'],
   budget: ['photo_library', 'Exhibit budget'], exhibit: ['image_not_supported', 'Exhibits'],
@@ -114,6 +114,8 @@ export const STYLES = `
 .pp .evrow .t .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp .evrow .t .sub { font-size: 11.5px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; }
 .pp .cav { color: var(--warn); }
+.pp .evrow .note { font-size: 12px; color: var(--muted); padding: 0 2px; }
+.pp .evrow .note:focus { color: var(--text); }
 .pp .stale { color: var(--warn); font-size: 11px; border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--border)); border-radius: 2px; padding: 0 4px; }
 .pp .x { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; padding: 2px 6px; }
 .pp .x:hover { color: var(--danger); }
@@ -328,13 +330,15 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const listed = ev.filter((x) => x.p !== 'about')
     const wording = g.issues.find((i) => i.kind === 'wording' || i.kind === 'ci')
     const secs = m.sections(p.ref)
+    const pendingSet = new Set(g.pending.map((x) => x.ref))
     const evRow = (x) => {
       const r = x.rec
       const o = r ? m.outcomeOf(r) : ''
       return `<div class="evrow p-${esc(x.p)}${x.broken ? ' broken' : ''}">
         ${thumb(r)}
         <span class="t"><span class="nm"><b>${esc(LINK_NAME[x.p] ?? x.p)}</b> ${x.broken ? `<span class="lc-danger">deleted:</span> ${esc(x.broken.title)}` : `<span class="no">${esc(labName(x.ref))}</span> ${esc(r.title)}`}</span>
-          ${r ? `<span class="sub">${o ? `${OUT_GLYPH[o] ?? ''} ${esc(o)}` : r.type === LAB.experiment ? esc(r.status) : ''}${r.type === LAB.experiment && r.status !== 'done' ? ` ${r.due ? `· due ${esc(md(r.due))}` : '· no due date'}` : ''}${caveatOf(r) ? ` <span class="cav">caveat: ${esc(caveatOf(r))}</span>` : ''}${x.stale.length ? ` <span class="stale" title="Changed since it was linked">${esc(x.stale.join(', '))} changed</span> <button class="lc-btn sm" data-act="recheck" data-lab="${esc(x.ref)}" data-p="${esc(x.p)}" title="I've looked at it: mark it checked">Checked</button>` : ''}</span>` : ''}
+          ${r ? `<span class="sub">${o ? `${OUT_GLYPH[o] ?? ''} ${esc(o)}` : r.type === LAB.experiment ? esc(r.status) : ''}${x.p === 'contradicts' && pendingSet.has(x.ref) ? ' <span class="stale" title="Its experiment isn\'t finished: it may disagree">pending</span>' : ''}${r.type === LAB.experiment && r.status !== 'done' ? ` ${r.due ? `· due ${esc(md(r.due))}` : '· no due date'}` : ''}${caveatOf(r) ? ` <span class="cav">caveat: ${esc(caveatOf(r))}</span>` : ''}${x.stale.length ? ` <span class="stale" title="Changed since it was linked">${esc(x.stale.join(', '))} changed</span> <button class="lc-btn sm" data-act="recheck" data-lab="${esc(x.ref)}" data-p="${esc(x.p)}" title="I've looked at it: mark it checked">Checked</button>` : ''}</span>` : ''}
+          ${x.broken ? '' : `<input class="ghost note" data-ref="${esc(c.ref)}" data-note="${esc(x.ref)}" data-p="${esc(x.p)}" value="${esc(x.l.note ?? '')}" placeholder="Why: a note on this link" aria-label="Note on this link">`}
         </span>
         <button class="x" data-act="uncite" data-lab="${esc(x.ref)}" data-p="${esc(x.p)}" title="Remove this link">×</button></div>`
     }
@@ -355,7 +359,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
         ${wording ? `<div class="banner">${icon('format_size', 'sm')} <span>${esc(wording.text)}.</span><span class="spacer"></span><button class="lc-btn sm" data-act="set" data-ref="${esc(c.ref)}" data-k="strength" data-v="suggests">Use “suggests”</button></div>` : ''}
         ${c.role === 'main' || c.role === 'supporting' ? `<div class="f"><label>Behind the contribution</label><select data-act="serves" data-ref="${esc(c.ref)}"><option value="">None</option>${contribs.map(({ c: x }) => `<option value="${esc(x.ref)}"${x.ref === serves ? ' selected' : ''}>${esc(no.get(x.ref))} ${esc(x.title || x.statement)}</option>`).join('')}</select></div>` : ''}
         ${c.role === 'contribution' ? `<div class="f"><label>Main claims behind it</label><div class="tiny">${behind.map((x) => `<button class="cchip st-${esc(x.status)}" data-claim="${esc(x.ref)}"><span class="no">${esc(no.get(x.ref))}</span> ${esc(x.title || x.statement)}</button>`).join(' ') || '<span class="lc-warn">None yet: on a main claim, choose this contribution.</span>'}</div></div>` : ''}
-        <div class="sec"><div class="h">${icon('science', 'sm')} Evidence from the lab<span class="spacer"></span>${NEEDS_EVIDENCE.includes(c.role) ? `<span>${g.backing.length} backing · ${g.against.length} against${g.needs.length ? ` · needs ${g.needs.length}` : ''}</span>` : ''}</div>
+        <div class="sec"><div class="h">${icon('science', 'sm')} Evidence from the lab<span class="spacer"></span>${NEEDS_EVIDENCE.includes(c.role) ? `<span>${g.backing.length} backing · ${g.against.length} against${g.pending.length ? ` · ${g.pending.length} pending` : ''}${g.needs.length ? ` · needs ${g.needs.length}` : ''}</span>` : ''}</div>
           ${listed.map(evRow).join('') || `<div class="lc-muted tiny">${NEEDS_EVIDENCE.includes(c.role) ? 'Nothing yet. Pick a lab result or experiment below.' : c.role === 'contribution' ? 'A contribution stands on the main claims behind it.' : `A ${esc((ROLES[c.role] ?? '').toLowerCase())} claim needs no evidence.`}</div>`}
           ${pickerView(c)}
         </div>
@@ -400,7 +404,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
   }
 
   function risksPanel(p, no, risks) {
-    const order = ['gap', 'contradicted', 'weak', 'wording', 'ci', 'needs', 'late', 'stale', 'broken', 'contribution', 'objection', 'venue', 'budget', 'exhibit']
+    const order = ['gap', 'contradicted', 'pending', 'weak', 'wording', 'ci', 'needs', 'late', 'stale', 'broken', 'contribution', 'objection', 'venue', 'budget', 'exhibit']
     const groups = order.map((k) => [k, risks.filter((r) => r.kind === k)]).filter(([, rs]) => rs.length)
     const merged = []
     for (const [k, rs] of groups) { const name = RISK[k][1]; const last = merged[merged.length - 1]; if (last && last.name === name) last.rs.push(...rs); else merged.push({ k, name, rs: [...rs] }) }
@@ -573,6 +577,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     try {
       const r = rec(t.dataset?.ref)
       if (!r) return
+      if (t.dataset.note !== undefined && r.type === T.claim) { m.note(r, t.dataset.note, t.dataset.p, t.value); dirty = true; return }
       if (t.dataset.field) {
         const v = t.dataset.field === 'title' && r.type === T.claim && !t.value.trim() ? (r.statement ?? '').slice(0, 80) : t.value
         m.update(r, { [t.dataset.field]: v })

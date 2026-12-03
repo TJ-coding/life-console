@@ -81,15 +81,19 @@ const fieldsOf = (f) => {
  * one of their records (never changed; the link keeps a pin of it, and linking again re-pins it). A record another
  * extension links to isn't deleted without `force: true` (then those links stay, marked broken); describe(ref) names
  * such records in the refusal. `known` (type → Set of fields, from a strict brief) refuses fields a type doesn't have. `created`, if given, collects
- * { ref, as } for each record made.
+ * { ref, as } for each record made. `alias` ($names made with as) may be shared by several calls on one document
+ * (one change_extension_data acting in more than one extension).
+ *
+ * A link may carry a short note ({ op: 'link', …, note: 'why' }; linking again with a note replaces it, null clears
+ * it). A link whose far end was deleted (broken) is unlinked by that record's old ref, id or #id, or all of a
+ * record's broken links at once: { op: 'clear_broken', ref }.
  */
-export function changeData(state, { pkg, changes, resolve = (r) => r, created = [], known = null, reads = new Set(), describe = (r) => r }, now = new Date().toISOString()) {
+export function changeData(state, { pkg, changes, resolve = (r) => r, created = [], known = null, reads = new Set(), describe = (r) => r, alias = {} }, now = new Date().toISOString()) {
   const ns = nsOfPkg(pkg)
   if (!Array.isArray(changes) || !changes.length) throw bad('changes must be a non-empty list')
   if (changes.length > MAX_CHANGES) throw bad(`at most ${MAX_CHANGES} changes at once`)
   const work = clone(state.entities ?? [])
   const lines = []
-  const alias = {}
   const relations = clone(state.relations ?? [])
   const deref = (ref) => {
     const r = String(ref ?? '').trim()
@@ -135,6 +139,18 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
     if (!ok) return
     const bad1 = Object.keys(f).filter((k) => f[k] !== null && !ok.has(k))
     if (bad1.length) throw bad(`${bad1.join(', ')} ${bad1.length === 1 ? "isn't a field" : "aren't fields"} of ${type}, so nothing was changed. Its fields: ${[...ok].join(', ')}.`)
+  }
+  /**
+   * An unlink whose one end can't be found any more (deleted): { live: the other end's ref, token: what was given
+   * for the dead one, without any 'lab:' prefix }; null when both ends resolve (an ordinary unlink).
+   */
+  const deadEnd = (c) => {
+    const tryEnd = (r) => { try { return end(r).ref } catch { return null } }
+    const a = tryEnd(c.from), b = tryEnd(c.to)
+    if (a && b) return null
+    if (!a && !b) return null
+    const raw = String((a ? c.to : c.from) ?? '').trim().replace(/^[a-z0-9-]+(?:\/[a-z0-9-]+)?:(?=#|[a-z0-9-]+\.)/, '')
+    return raw ? { live: a ?? b, token: raw } : null
   }
   for (const c of changes) {
     const op = c?.op
@@ -204,6 +220,22 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
       }
       rec[field] = list
       rec.updatedAt = now
+    } else if (op === 'clear_broken') {
+      const ref = `${work[find(c.ref)].type}/${work[find(c.ref)].id}`
+      const before = relations.length
+      for (let i = relations.length - 1; i >= 0; i--) if (relations[i].broken && survivorOf(relations[i]) === ref) relations.splice(i, 1)
+      lines.push(before > relations.length ? `Removed ${before - relations.length} link${before - relations.length === 1 ? '' : 's'} to deleted records from ${c.ref}` : `${c.ref} has no links to deleted records`)
+    } else if (op === 'unlink' && LINKS[c.link] && deadEnd(c)) {
+      // one end was deleted: the link is broken, and that end is given by its old ref, id or #id
+      const { live, token } = deadEnd(c)
+      const before = relations.length
+      for (let i = relations.length - 1; i >= 0; i--) {
+        const l = relations[i]
+        if (!l.broken || l.p !== c.link || survivorOf(l) !== live) continue
+        const dead = l.broken.end === 's' ? l.s : l.o
+        if (dead === token || dead.split('/').pop().startsWith(token.replace(/^#/, ''))) relations.splice(i, 1)
+      }
+      lines.push(relations.length < before ? `Unlinked the broken link ${c.from} ${c.link} ${c.to}` : `No broken link ${c.from} ${c.link} ${c.to}`)
     } else if (op === 'link' || op === 'unlink') {
       if (!LINKS[c.link]) throw bad(`link must be one of ${Object.keys(LINKS).join(', ')}, got ${c.link}`)
       const a = end(c.from), b = end(c.to)
@@ -214,15 +246,20 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
         const far = a.rec ?? b.rec
         const pin = far ? pinOf(far) : null
         const had = relations.find(same)
-        if (!had) relations.push({ id: randomId(12), s: a.ref, p: c.link, o: b.ref, by: pkg, at: now, ...(pin ? { pin } : {}) })
-        else if (pin) { had.pin = pin; delete had.broken }
-        lines.push(`${had && pin ? 'Re-pinned (checked since)' : 'Linked'} ${deref(c.from)} ${c.link} ${deref(c.to)}`)
+        const note = c.note === null ? null : c.note !== undefined ? String(c.note).replace(/\s+/g, ' ').trim().slice(0, 200) : undefined
+        if (!had) relations.push({ id: randomId(12), s: a.ref, p: c.link, o: b.ref, by: pkg, at: now, ...(pin ? { pin } : {}), ...(note ? { note } : {}) })
+        else {
+          if (pin) { had.pin = pin; delete had.broken }
+          if (note) had.note = note
+          else if (note === null || note === '') delete had.note
+        }
+        lines.push(`${had && pin ? 'Re-pinned (checked since)' : had && note !== undefined ? 'Noted' : 'Linked'} ${deref(c.from)} ${c.link} ${deref(c.to)}${note ? ` (note: ${note})` : ''}`)
       } else {
         const before = relations.length
         for (let i = relations.length - 1; i >= 0; i--) if (same(relations[i]) && relations[i].by === pkg) relations.splice(i, 1)
         lines.push(relations.length < before ? `Unlinked ${deref(c.from)} ${c.link} ${deref(c.to)}` : `No such link made by ${pkg}: ${deref(c.from)} ${c.link} ${deref(c.to)}`)
       }
-    } else throw bad(`op must be create, update, delete, append, edit_entry, delete_entry, link or unlink, got ${op}`)
+    } else throw bad(`op must be create, update, delete, append, edit_entry, delete_entry, link, unlink or clear_broken, got ${op}`)
   }
   // deleted records' links go with them, as lc.data.delete does
   const gone = new Set((state.entities ?? []).filter((r) => mine(ns)(r) && !work.some((w) => w.id === r.id && w.type === r.type)).map((r) => `${r.type}/${r.id}`))

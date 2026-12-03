@@ -997,6 +997,24 @@ test('Research lab over MCP: local files by upload link, results in one step, re
   assert.match(refused.text, /is linked from another extension: paper C-01 .*Nothing was deleted/)
   assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RQ1', link: 'about', to: 'paper:C-01' }] })).isError, true, "the lab doesn't declare it reads the paper")
 
+  // one call in two extensions: a new lab experiment and the paper's note-carrying link to it, all or nothing
+  const both = await t('change_extension_data', { name: `${handle}/paper`, changes: [
+    { op: 'create', in: 'lab', type: 'Experiment', as: 'x', fields: { title: 'Rerun', status: 'planned' } },
+    { op: 'link', in: pkg, from: '$x', link: 'partOf', to: 'RQ1' },
+    { op: 'link', from: '$x', link: 'blocks', to: 'C-01', note: 'the rerun settles it' },
+  ] })
+  assert.equal(both.isError, undefined, both.text)
+  assert.ok(both.text.startsWith(`In ${pkg}:\nCreated lab.Experiment/`), both.text)
+  assert.match(both.text, /\nIn [\w-]+\/paper:\nLinked lab\.Experiment\/\w+ blocks paper\.Habit\/\w+ \(note: the rerun settles it\)/)
+  assert.match((await t('extension_brief', { name: `${handle}/paper` })).text, /⇄ blocks ← lab EX1\.\d #\w+ "Rerun" \(planned[^)]*\) — note: "the rerun settles it"/)
+  const half = await t('change_extension_data', { name: `${handle}/paper`, changes: [
+    { op: 'create', in: 'lab', type: 'Experiment', as: 'y', fields: { title: 'Never kept', status: 'planned' } },
+    { op: 'link', from: '$y', link: 'nope', to: 'C-01' },
+  ] })
+  assert.equal(half.isError, true)
+  assert.doesNotMatch((await t('extension_brief', { name: pkg, all: true })).text, /Never kept/, 'nothing of a failed call is kept')
+  assert.equal((await t('change_extension_data', { name: `${handle}/paper`, changes: [{ op: 'create', in: 'nothere', type: 'X', fields: { title: 'x' } }] })).isError, true)
+
   // a plan in full, with what serves it
   await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RP-01', link: 'serves', to: 'core.Plan/SP-01' }] })
   const plan = (await t('read_plan', { id: 'SP-01' })).text
