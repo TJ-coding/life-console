@@ -779,11 +779,11 @@ test("an extension's links, notes for agents and files over MCP", async () => {
 
   // files: upload as the extension would, then list
   const png = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')
-  assert.match((await t('add_extension_file', { name: pkg, file_name: 'fig.png', data: png })).text, /Saved fig\.png \(image\/png, 8 bytes\) as file \S+\./)
+  assert.match((await t('add_extension_file', { name: pkg, file_name: 'fig.png', data: png })).text, /Saved fig\.png \(image\/png, 8 bytes, sha256 [0-9a-f]{64}\) as file \S+\./)
   assert.match((await t('add_extension_file', { name: pkg, file_name: 'acc.csv', text: 'a,b\n1,2\n' })).text, /text\/csv/)
   const listed = (await t('extension_files', { name: pkg })).text
   assert.match(listed, /^2 files/)
-  assert.match(listed, /fig\.png \(image\/png, 8 bytes\)/)
+  assert.match(listed, /fig\.png \(image\/png, 8 bytes, sha256 [0-9a-f]{12}…\)/)
   assert.equal((await t('add_extension_file', { name: 'someone/else', file_name: 'x.txt', text: 'x' })).isError, true)
   await confirm(hal, 'do=claude-planner-off')
   assert.equal((await t('extension_files', { name: pkg })).isError, true, 'files need planner access too')
@@ -829,6 +829,104 @@ test("an extension's brief over MCP: labels, today's line, labels as refs, appen
   assert.equal(x1.status, 'analysing')
   assert.match((await t('extension_brief', { name: pkg, item: 'EX1' })).text, /Log \(newest first\):\n- \S+ \S+ Ran layers 17-32/)
   assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'append', ref: 'EX1', field: 'title', text: 'x' }] })).isError, true, "a field that isn't a list")
+})
+
+test('Research lab over MCP: local files by upload link, results in one step, read back, labels on create, backdated logs, a plan in full', async () => {
+  const { BRIEF } = await import('../extensions/lab/agents.js')
+  const jo = client()
+  await jo('POST', '/api/auth/signup', { email: 'lab-jo@x.test', password: 'pw-labjo-1234' }, OWN_IP)
+  const pub = await jo('POST', '/api/registry/publish', { name: 'lab', code: CODE.replace("title: 'Habits'", "title: 'Lab'").replaceAll('habits.', 'lab.'), visibility: 'private', manifest: { title: 'Lab', brief: BRIEF } })
+  assert.equal(pub.status, 201, JSON.stringify(pub.body))
+  const pkg = `${(await jo('GET', '/api/auth/me')).body.user.handle}/lab`
+  const E = (id, type, f) => ({ id, type: `lab.${type}`, by: pkg, createdAt: 'a', updatedAt: 'a', order: 1, ...f })
+  const state = { schemaVersion: 2, settings: { timezone: 'UTC' }, todos: [{ id: 'T-3', title: 'Write intro', links: ['PAPER'], priority: 2, done: false }], deadlines: [{ id: 'DL-1', title: 'ACL', due: '2027-02-15T23:59', source: 'PAPER', done: false }],
+    plans: [{ id: 'SP-01', planNo: 'SP-01', title: 'PhD year 2', status: 'active', health: 'On-track', intent: 'Publish the cutoff study', vision: '', psgs: [{ no: 'PAPER', name: 'ACL paper', priority: 1, timeBound: '2027-02-15', status: 'doing', indicators: 'Submitted' }], sigs: [{ no: 'EXPS', psg: 'PAPER', name: 'Experiments done', criteria: 'All RQs answered', timeBound: '2027-01-10', status: 'doing', pct: 30, deps: [] }], checkEveryDays: 7, checkLog: [], events: [{ sym: '■', event: 'Deadline', date: '2027-02-15' }] }],
+    entities: [E('p1', 'Project', { title: 'Cutoffs', stage: 'active' }), E('q1', 'Question', { title: 'Does the cutoff matter?', status: 'testing' }), E('x1', 'Experiment', { title: 'Sliding cutoff', status: 'running' })],
+    relations: [{ id: 'r1', s: 'lab.Question/q1', p: 'partOf', o: 'lab.Project/p1', by: pkg }, { id: 'r2', s: 'lab.Experiment/x1', p: 'partOf', o: 'lab.Question/q1', by: pkg }] }
+  assert.equal((await jo('PUT', '/api/state', { state, baseVersion: 0 })).status, 200)
+  await confirm(jo, `do=install&pkg=${pkg}&hash=${pub.body.hash}`)
+  const tok = await mcpToken(jo)
+  await confirm(jo, 'do=claude-planner')
+  const t = async (name, args) => { const r = await mcpTool(tok, name, args); return { ...r, text: r.content[0].text } }
+  const doc = async () => (await jo('GET', '/api/state')).body.state
+
+  // a local file: the tool answers with a curl command; the bytes go to the link, never through the agent
+  const { loadSharp } = await import('../server/files.mjs')
+  const sharp = await loadSharp()
+  const PNG = sharp ? await sharp({ create: { width: 40, height: 30, channels: 3, background: '#c33' } }).png().toBuffer() : Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex')
+  const sha = crypto.createHash('sha256').update(PNG).digest('hex')
+  const asked = await t('add_result', { name: pkg, under: 'EX1.1', path: '$DATA_DIR/35_sliding_cutoff/analysis/js_by_cutoff.png', caption: 'JS divergence by cutoff', label: 'Figure 35.1', answers: ['RQ1'], commit: 'f373955', command: 'python analyse.py' })
+  assert.equal(asked.isError, undefined, asked.text)
+  assert.match(asked.text, /curl -sS -T "\$DATA_DIR\/35_sliding_cutoff\/analysis\/js_by_cutoff\.png" '[^']+\/api\/files\/upload\/[A-Za-z0-9_-]{32}'/)
+  const link = /'[^']*(\/api\/files\/upload\/[A-Za-z0-9_-]{32})'/.exec(asked.text)[1]
+  assert.equal((await raw('GET', link)).status, 405)
+  const sent = await raw('PUT', link, PNG)
+  assert.equal(sent.status, 201, sent.text)
+  assert.match(sent.text, new RegExp(`Saved js_by_cutoff\\.png: ${PNG.length} bytes, sha256 ${sha}, file \\S+\\.`))
+  assert.match(sent.text, /Recorded as RP-01 EX1\.1 Figure 1 \(ref lab\.Evidence\/\w+\), answering RP-01 RQ1\./)
+  // a retry (after a reset) is safe: the same file, the same record
+  const again = await raw('PUT', link, PNG)
+  assert.equal(again.status, 200, again.text)
+  assert.match(again.text, /Already saved[\s\S]*Already recorded as RP-01 EX1\.1 Figure 1/)
+  let d = await doc()
+  const evs = d.entities.filter((r) => r.type === 'lab.Evidence')
+  assert.equal(evs.length, 1)
+  assert.deepEqual({ ...evs[0], id: 0, createdAt: 0, updatedAt: 0, fileId: !!evs[0].fileId }, { id: 0, type: 'lab.Evidence', by: pkg, createdAt: 0, updatedAt: 0, fileId: true, name: 'js_by_cutoff.png', mime: 'image/png', size: PNG.length, sha256: sha, title: 'JS divergence by cutoff', kind: 'figure', label: 'Figure 35.1', source: '$DATA_DIR/35_sliding_cutoff/analysis/js_by_cutoff.png', commit: 'f373955', command: 'python analyse.py' })
+  assert.ok(d.relations.some((l) => l.s === `lab.Evidence/${evs[0].id}` && l.p === 'supports' && l.o === 'lab.Question/q1'))
+  assert.equal((await raw('PUT', '/api/files/upload/' + 'x'.repeat(32), PNG)).status, 404, 'an unknown link')
+  // bytes that aren't the named file are refused
+  const checked = await t('add_extension_file', { name: pkg, path: '/tmp/a.png', sha256: '0'.repeat(64) })
+  assert.equal((await raw('PUT', /'[^']*(\/api\/files\/upload\/[A-Za-z0-9_-]{32})'/.exec(checked.text)[1], PNG)).status, 422)
+  // several files at once: one command each
+  const many = await t('add_result', { name: pkg, under: 'EX1.1', files: [{ path: '~/a.png' }, { path: '/b.pdf', caption: 'B' }] })
+  assert.equal((many.text.match(/curl /g) ?? []).length, 2)
+  assert.match(many.text, /-T "\$HOME\/a\.png"/)
+  assert.equal((await t('add_result', { name: pkg, under: 'EX9', path: '/x.png' })).isError, true, 'the item must exist before the upload')
+
+  // a typed table as CSV; read things back
+  const tbl = await t('add_result', { name: pkg, under: 'EX1.1', caption: 'JS by cutoff', label: 'Table 35.1', table: 'cutoff,js\n1,"0.21"\n2,0.18\n' })
+  assert.match(tbl.text, /Recorded as RP-01 EX1\.1 Table 1/)
+  assert.match((await t('read_extension_file', { name: pkg, file: 'EX1.1 Table 1' })).text, /typed-in table, 3 rows\ncutoff\tjs\n1\t0\.21/)
+  const img = await mcpTool(tok, 'read_extension_file', { name: pkg, file: 'EX1.1 Figure 1' })
+  assert.match(img.content[0].text, sharp ? /^RP-01 EX1\.1 Figure 1: js_by_cutoff\.png .*, 40×30 px, shown at 40×30/ : /^RP-01 EX1\.1 Figure 1: js_by_cutoff\.png/)
+  assert.equal(img.content[1]?.type, 'image', img.content[0].text)
+  assert.equal(img.content[1].mimeType, 'image/png')
+  const b = (await t('extension_brief', { name: pkg, item: 'EX1.1' })).text
+  assert.match(b, /- Figure 1 \[Figure 35\.1\]: JS divergence by cutoff \(ref lab\.Evidence\/\w+, file \S+ js_by_cutoff\.png, \d+ bytes, answers RQ1\)\n {4}from \$DATA_DIR\/35_sliding_cutoff\/analysis\/js_by_cutoff\.png @ f373955 by `python analyse\.py`/)
+  assert.match(b, /- Table 1 \[Table 35\.1\]: JS by cutoff/)
+
+  // creating returns labels; rows as Markdown; a backdated log entry
+  const made = await t('change_extension_data', { name: pkg, changes: [
+    { op: 'create', type: 'Question', as: 'q', fields: { title: 'Across languages?', status: 'open', order: 2 } },
+    { op: 'link', from: '$q', link: 'partOf', to: 'RP-01' },
+    { op: 'create', type: 'Question', as: 's', fields: { title: 'Short contexts?', status: 'open', order: 1 } },
+    { op: 'link', from: '$s', link: 'partOf', to: 'RQ1' },
+    { op: 'create', type: 'Experiment', as: 'x', fields: { title: 'Multilingual sweep', status: 'waiting', waitingOn: 'slurm 812345', jobs: 'slurm 812345' } },
+    { op: 'link', from: '$x', link: 'partOf', to: '$s' },
+    { op: 'link', from: '$x', link: 'serves', to: '$q' },
+    { op: 'create', type: 'Evidence', as: 'e', fields: { title: 'MD', kind: 'table', rows: '| a | b |\n|---|---|\n| 1 | 2 |' } },
+    { op: 'link', from: '$e', link: 'partOf', to: 'EX1.1' },
+    { op: 'append', ref: 'EX1.1', field: 'log', text: 'Ran the pilot', at: '2026-11-20' },
+    { op: 'append', ref: 'EX1.1', field: 'log', text: 'Ran it for real' },
+  ] })
+  assert.equal(made.isError, undefined, made.text)
+  assert.match(made.text, /Labels: \$q lab\.Question\/\w+ = RP-01 RQ2, \$s lab\.Question\/\w+ = RP-01 RQ1\.1, \$x lab\.Experiment\/\w+ = RP-01 EX1\.1\.1, \$e lab\.Evidence\/\w+ = RP-01 EX1\.1 Table 2/)
+  d = await doc()
+  assert.deepEqual(d.entities.find((r) => r.title === 'MD').rows, [['a', 'b'], ['1', '2']])
+  assert.deepEqual(d.entities.find((r) => r.id === 'x1').log.map((e) => [e.text, e.at.slice(0, 10)]).slice(1), [['Ran the pilot', '2026-11-20']])
+  assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'append', ref: 'EX1.1', field: 'log', text: 'x', at: '2099-01-01' }] })).isError, true, 'not in the future')
+  assert.match((await t('extension_brief', { name: pkg })).text, /- RP-01 EX1\.1\.1 Multilingual sweep: waiting, no due date\n {4}under .*RQ1\.1 Short contexts\? \(also for RQ2\)\n {4}waiting on: slurm 812345/)
+
+  // a plan in full, with what serves it
+  await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RP-01', link: 'serves', to: 'core.Plan/SP-01' }] })
+  const plan = (await t('read_plan', { id: 'SP-01' })).text
+  assert.match(plan, /^# SP-01 PhD year 2\nstatus active, health On-track, checked every 7 days\nintent: Publish the cutoff study/)
+  assert.match(plan, /- PAPER ACL paper \(doing, by 2027-02-15, P1\)\n {4}done when: Submitted\n {2}- EXPS Experiments done \(doing, 30%, by 2027-01-10\)\n {6}criteria: All RQs answered/)
+  assert.match(plan, /Tasks linked to it \(1 open\):\n- T-3 Write intro/)
+  assert.match(plan, /Deadlines for its goals:\n- DL-1 ACL/)
+  assert.match(plan, new RegExp(`Serving it \\(records linked to this plan\\):\\n- RP-01 \\(${pkg.replace('/', '\\/')}\\) Cutoffs \\(serves\\)`))
+  assert.match((await t('read_plan', { id: 'exps' })).text, /^# SP-01/, "a goal's name finds its plan")
+  assert.equal((await t('read_plan', { id: 'SP-09' })).isError, true)
 })
 
 test('workshop drafts are checked on the server when no workshop is open', async () => {

@@ -27,7 +27,8 @@ const servable = (src, file) => { try { return rewriteImports(src, file, (spec) 
 import { createPreviewer } from './previewer.mjs'
 import { createPods, podClient } from './pod.mjs'
 import { createFederation } from './federation.mjs'
-import { createFiles, UPLOAD_BODY_MAX } from './files.mjs'
+import { createFiles, UPLOAD_BODY_MAX, FILE_LIMITS } from './files.mjs'
+import { addResult } from './ext-results.mjs'
 import { settingsOf } from './schedule.mjs'
 import { EDITION_LANDINGS } from '../editions/index.js'
 
@@ -58,6 +59,16 @@ function readRaw(req, limit) {
     const chunks = []
     req.on('data', (c) => { size += c.length; if (size > limit) { reject(httpError(413, 'payload too large')); req.destroy() } else chunks.push(c) })
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+/** The body as bytes (a file sent with curl -T), at most `limit`. */
+function readBytes(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(httpError(413, `A file is at most ${Math.round(limit / 1048576)} MB`)); req.destroy() } else chunks.push(c) })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
     req.on('error', reject)
   })
 }
@@ -156,7 +167,21 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
 
   const live = createWorkshopLive({ db, log })
   const consent = createConsent({ db, auth, registry, vault, log, secureFor: (req) => secureFor(req), providers: cfg.oauthProviders ?? {}, appUrl: cfg.appUrl, planner, pods, podClient, siteOf, fed, live, checkDraft: staticCheck })
-  const mcp = createMcp({ auth, registry, live, limit, log, build: BUILD, siteOf, planner, files, onPlannerSaved: (user, req) => mirrorSoon(user, req), previewer: createPreviewer({ url: cfg.previewerUrl, dist: cfg.dist, log }) })
+  /**
+   * Record a result under an item of an installed extension's brief (server/ext-results.mjs), as Claude: MCP
+   * add_result and the upload links. Repeating it for the same file returns the record made the first time.
+   */
+  async function recordResult(user, req, pkg, spec, file) {
+    const inst = (await registry.installed(user.id)).find((p) => p.pkg === pkg)
+    if (!inst) throw httpError(403, `${pkg} isn't installed`)
+    let out
+    const r = await planner.save(user.id, { device: 'Claude', reason: 'claude', mutate: (state) => { out = addResult(state, { pkg, cfg: inst.brief, spec, file }) } })
+    if (r.notFound) throw httpError(409, 'Their planner is empty: they need to open Life Console once first.')
+    if (!out.reused) mirrorSoon(user, req)
+    return out
+  }
+
+  const mcp = createMcp({ auth, registry, live, limit, log, build: BUILD, siteOf, planner, files, recordResult, onPlannerSaved: (user, req) => mirrorSoon(user, req), previewer: createPreviewer({ url: cfg.previewerUrl, dist: cfg.dist, log }) })
   /** Account actions a plugin could abuse need the trusted page once Public plugins are on (goal 3). */
   const viaTrust = (user, action) => { if (user.publicPlugins) throw Object.assign(httpError(403, 'Confirm this on the trusted page'), { trust: `/trust?do=${action}` }) }
 
@@ -292,7 +317,7 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
     // lc.files: an extension's files (server/files.mjs)
     const fileId = url.pathname.match(/^\/api\/files\/([A-Za-z0-9_-]{8,40})$/)?.[1]
     if (fileId && req.method === 'GET') {
-      const f = await files.read(uid, fileId)
+      const f = await files.read(uid, fileId, { size: url.searchParams.get('size') === 'thumb' ? 'thumb' : '' })
       if (!f) return send(res, 404, { error: 'no such file' })
       const h = files.headersFor(f, { download: url.searchParams.get('download') === '1' })
       if (req.headers['if-none-match'] === h.ETag) { res.writeHead(304, { ...SECURITY_HEADERS, ETag: h.ETag, 'Cache-Control': h['Cache-Control'] }); return res.end() }
@@ -610,6 +635,33 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
       const file = devMatch[2] ?? ENTRY
       if (!(file in d.files)) return send(res, 404, 'not found')
       return send(res, 200, servable(d.files[file], file), { 'Content-Type': MIME['.js'], 'Cache-Control': 'no-store' })
+    }
+    // a one-time upload link (server/files.mjs createTicket): an agent's shell sends a local file's bytes here with
+    // curl -T, so they never pass through the agent's context. The link is the credential; no cookie, no JSON.
+    const upTicket = url.pathname.match(/^\/api\/files\/upload\/([A-Za-z0-9_-]{32})$/)?.[1]
+    if (upTicket) {
+      const say = (status, text) => send(res, status, `${text}\n`, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+      if (req.method !== 'PUT' && req.method !== 'POST') return send(res, 405, 'PUT the file here: curl -T <file> <this link>\n', { Allow: 'PUT, POST', 'Content-Type': 'text/plain; charset=utf-8' })
+      limit(`upload:${ip(req)}`, 120, 60000)
+      const t = await files.ticket(upTicket)
+      if (!t) return say(404, 'This upload link is unknown or has expired (links work for an hour). Ask for a new one: the same key makes it safe to send again.')
+      const [user] = await db.select().from(users).where(eq(users.id, t.userId))
+      if (!user) return say(404, 'This upload link is unknown or has expired.')
+      const spec = t.spec ?? {}
+      try {
+        const bytes = await readBytes(req, FILE_LIMITS.fileBytes)
+        const f = await files.upload(user.id, { plugin: t.plugin, name: spec.name, type: spec.type, bytes, key: spec.key, sha256: req.headers['x-content-sha256'] || spec.sha256 })
+        const lines = [`${f.reused ? 'Already saved' : 'Saved'} ${f.name}: ${f.size} bytes, sha256 ${f.sha256}, file ${f.id}${f.thumb ? ' (thumbnail made)' : ''}.`]
+        if (spec.path) lines.push(`Compare with the local file: shasum -a 256 ${spec.path}   (or sha256sum)`)
+        if (spec.attach) {
+          try { lines.push((await recordResult(user, req, t.plugin, spec.attach, f)).line) } catch (e) { lines.push(`The file is saved, but recording it failed: ${e.message}. Record it with add_result and file: '${f.id}'.`) }
+        }
+        log(`[files] ${user.id.slice(0, 8)} upload link used for ${t.plugin}`)
+        return say(f.reused ? 200 : 201, lines.join('\n'))
+      } catch (e) {
+        if (e.status && e.status < 500) return say(e.status, e.message)
+        throw e
+      }
     }
     checkCsrf(req)
     if ((await publicRoute(req, res, route)) !== undefined || res.writableEnded) return

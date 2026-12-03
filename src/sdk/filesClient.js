@@ -31,8 +31,11 @@ export function serverFiles(plugin) {
     },
     /** This extension's files, newest first, and how much of the account's space is used. → { files, used, quota, fileMax } */
     async list() { return json(await fetch(`/api/files?${q}`, { credentials: 'same-origin' })) },
-    /** Where the file is: for <img src>, a link, or (download: true) a download with its name. */
-    url(id, { download = false } = {}) { return `/api/files/${encodeURIComponent(id)}${download ? '?download=1' : ''}` },
+    /**
+     * Where the file is: for <img src>, a link, or (download: true) a download with its name. thumb: true → the
+     * server's small copy of a big image (at most 640 px), or the file itself when it has none.
+     */
+    url(id, { download = false, thumb = false } = {}) { return `/api/files/${encodeURIComponent(id)}${download ? '?download=1' : thumb ? '?size=thumb' : ''}` },
     /** The file's contents, e.g. to read a CSV table back. → Blob */
     async blob(id) {
       const r = await fetch(`/api/files/${encodeURIComponent(id)}`, { credentials: 'same-origin' })

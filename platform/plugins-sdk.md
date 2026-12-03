@@ -117,11 +117,13 @@ Plugins don't run code on the server. To remind someone, create a task or time b
 |---|---|
 | `lc.files.upload(file, { name, type })` | Saves a `File`, `Blob` or text → `{ id, name, type, size, sha256, createdAt }` |
 | `lc.files.list()` | This extension's files, newest first, and the space used → `{ files, used, quota, fileMax }` |
-| `lc.files.url(id, { download })` | An address for `<img src>`, a link or a download |
+| `lc.files.url(id, { download, thumb })` | An address for `<img src>`, a link or a download. `thumb: true` gives a big image's small copy (at most 640 px), or the file itself when it has none |
 | `lc.files.blob(id)` | The contents, e.g. to read a CSV back |
 | `lc.files.remove(id)` | Deletes one of this extension's files |
 
-Files are private to the account and go when it is deleted. An extension uploads only while it is installed and switched on, and lists or deletes only its own files. Limits: 10 MB a file, 500 MB an account. Images, PDFs and plain text open in the browser; anything else downloads, and an SVG can't run script. Files are in the server's daily backups, not yet in the JSON export or the pod. In the workshop preview they are kept in memory.
+Files are private to the account and go when it is deleted. An extension uploads only while it is installed and switched on, and lists or deletes only its own files. Limits: 10 MB a file, 500 MB an account. Images, PDFs and plain text open in the browser; anything else downloads, and an SVG can't run script. The server keeps the original as uploaded and makes the thumbnail itself for a big PNG, JPEG, WebP, GIF, AVIF or TIFF (when it has the optional `sharp` package); thumbnails aren't listed and go with their file. Files are in the server's daily backups, not yet in the JSON export or the pod. In the workshop preview they are kept in memory.
+
+Agents add files over the MCP (`add_extension_file`, `add_result`). For a file on their own machine they give its path and get back a one-time upload link with the `curl -T` command that sends it (`PUT /api/files/upload/<link>`, raw bytes, valid for an hour), so the bytes never pass through the agent's context. Every upload reports its size and SHA-256. An upload may carry a `key`: the same key again returns the file already saved instead of a second copy (409 if the bytes differ), and repeating a link is always safe. It may also carry a `sha256`, and then bytes that don't match are refused (422) and nothing is saved.
 
 ## Notes for agents
 
@@ -136,16 +138,20 @@ brief: {
   title: 'Research lab',
   levels: [                       // a tree held by partOf links, root first; numbered by `order`, then creation
     { type: 'lab.Project', prefix: 'RP', fields: { aim: 'aim' } },          // RP-01
-    { type: 'lab.Question', prefix: 'RQ', status: 'status', fields: {} },   // RQ1
+    { type: 'lab.Question', prefix: 'RQ', status: 'status', closed: ['answered', 'dropped'], nest: 1, fields: {} },  // RQ1, RQ1.1
     { type: 'lab.Experiment', prefix: 'EX', title: 'experiments', status: 'status', closed: ['done', 'abandoned'],
-      due: 'due', log: 'log', fields: { hypothesis: 'hypothesis', dv: 'measures' } },  // EX1.2
+      due: 'due', log: 'log', also: 'serves', fields: { hypothesis: 'hypothesis', dv: 'measures' } },  // EX1.2, EX1.1.2
   ],
-  results: { type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table'], rows: 'rows', file: 'fileId', answers: 'supports' },
-  flags: [{ type: 'lab.Question', when: { status: 'answered' }, without: { link: 'supports', from: 'lab.Evidence' }, say: 'answered, but no result backs it' }],
+  results: { type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table'], rows: 'rows', file: 'fileId', answers: 'supports',
+    label: 'label', name: 'name', mime: 'mime', size: 'size', sha256: 'sha256', source: 'source', commit: 'commit', command: 'command' },
+  flags: [
+    { type: 'lab.Question', when: { status: 'answered' }, without: { link: 'supports', from: 'lab.Evidence' }, say: 'answered, but no result backs it' },
+    { type: 'lab.Question', when: { status: 'answered' }, openKids: true, say: 'answered, but a sub-question is still open' },
+  ],
 }
 ```
 
-`fields` maps a field to the name the person knows it by. Number records the way your page does (by `order`), so the labels match. `extensions/lab` is the worked example.
+`fields` maps a field to the name the person knows it by, most important first: the open list shows the first few that are filled in. Number records the way your page does (by `order`), so the labels match. `nest: 1` lets a record sit under one of its own type, one level deep (RQ1.1 under RQ1); the level below may then hang under either, and its labels follow the path (EX1.1.2 is the second experiment of RQ1.1). `also` names a link from a record to more parents of the level above (an experiment that `serves` RQ4 as well as sitting under RQ1): the brief lists it under each. `results` names the fields that hold each part of a result; with them, `add_result` makes a result in one step (the file saved, its id, name, type, size and sha256 filled in, linked under the item), and results get labels of their own (`EX1.2 Figure 1`) that work as refs. A `label` someone typed is shown as given; the brief's Figure/Table numbers are per item, as the page shows them. `openKids` flags a record whose own-type children aren't all closed. `extensions/lab` is the worked example.
 
 ## Consent declarations
 

@@ -32,6 +32,16 @@ function linksLine(state, ref) {
   return out.length || inn.length ? `  links: ${[...out, ...inn].join(', ')}` : ''
 }
 
+/** A backdated entry's time: YYYY-MM-DD (noon UTC, so it stays on that day anywhere), or an ISO date-time. */
+function whenOf(v, now) {
+  const s = String(v).trim()
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T12:00:00.000Z` : s
+  const ms = Date.parse(iso)
+  if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(s) || Number.isNaN(ms)) throw bad(`at must be YYYY-MM-DD or an ISO time like 2026-11-30T14:00:00Z, got ${v}`)
+  if (ms > Date.parse(now) + 5 * 60000) throw bad(`at ${s} is in the future: a log says what happened`)
+  return new Date(ms).toISOString()
+}
+
 /** The extension's records, one per line: `<type>/<id> {fields}`; `type` narrows to one ('Package' or 'nisa.Package'). */
 export function listData(state, { pkg, type, limit = 200 } = {}) {
   const ns = nsOfPkg(pkg)
@@ -62,10 +72,12 @@ const fieldsOf = (f) => {
  * Each change: { op: 'create', type, fields } · { op: 'update', ref, fields } (merged; a null value removes the field)
  * · { op: 'delete', ref } · { op: 'link' | 'unlink', from, link, to } (one end its own record; `to` may be a planner
  * record by its usual id: core.Todo/T-12, core.Deadline/D-3, core.Plan/SP-01). A create may say `as: 'q1'`; later
- * changes in the same call refer to it as `$q1`. { op: 'append', ref, field, text } adds a dated entry
- * ({ id, at, text }) to the front of a list field (a log). `resolve` turns brief labels (EX1.2) into refs.
+ * changes in the same call refer to it as `$q1`. { op: 'append', ref, field, text, at? } adds a dated entry
+ * ({ id, at, text }) to a list field (a log), kept newest first: `at` (YYYY-MM-DD or an ISO time, not in the
+ * future) backdates it. `resolve` turns brief labels (EX1.2) into refs. `created`, if given, collects
+ * { ref, as } for each record made.
  */
-export function changeData(state, { pkg, changes, resolve = (r) => r }, now = new Date().toISOString()) {
+export function changeData(state, { pkg, changes, resolve = (r) => r, created = [] }, now = new Date().toISOString()) {
   const ns = nsOfPkg(pkg)
   if (!Array.isArray(changes) || !changes.length) throw bad('changes must be a non-empty list')
   if (changes.length > MAX_CHANGES) throw bad(`at most ${MAX_CHANGES} changes at once`)
@@ -111,6 +123,7 @@ export function changeData(state, { pkg, changes, resolve = (r) => r }, now = ne
       const rec = { ...fieldsOf(c.fields), id: randomId(), type, by: pkg, createdAt: now, updatedAt: now }
       work.push(rec)
       if (c.as) alias[String(c.as)] = `${type}/${rec.id}`
+      created.push({ ref: `${type}/${rec.id}`, as: c.as ? String(c.as) : null })
       lines.push(`Created ${show(rec)}${c.as ? ` (as $${c.as})` : ''}`)
     } else if (op === 'update') {
       const i = find(c.ref)
@@ -133,9 +146,13 @@ export function changeData(state, { pkg, changes, resolve = (r) => r }, now = ne
       if (!text) throw bad('Give the text to append.')
       const rec = work[i]
       if (rec[field] !== undefined && !Array.isArray(rec[field])) throw bad(`${c.ref}'s ${field} isn't a list`)
-      rec[field] = [{ id: randomId(8), at: now, text }, ...(rec[field] ?? [])].slice(0, 300)
+      const at = c.at == null || c.at === '' ? now : whenOf(c.at, now)
+      const list = [{ id: randomId(8), at, text }, ...(rec[field] ?? [])]
+      // newest first; a backdated entry goes where its time puts it (entries without a time stay where they are)
+      if (at !== now) list.sort((a, b) => String(b?.at ?? '').localeCompare(String(a?.at ?? '')))
+      rec[field] = list.slice(0, 300)
       rec.updatedAt = now
-      lines.push(`Appended to ${rec.type}/${rec.id} ${field}: ${text.slice(0, 80)}`)
+      lines.push(`Appended to ${rec.type}/${rec.id} ${field}${at !== now ? ` (at ${at})` : ''}: ${text.slice(0, 80)}`)
     } else if (op === 'link' || op === 'unlink') {
       if (!LINKS[c.link]) throw bad(`link must be one of ${Object.keys(LINKS).join(', ')}, got ${c.link}`)
       const a = end(c.from), b = end(c.to)

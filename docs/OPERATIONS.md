@@ -168,6 +168,8 @@ Dokploy builds from source, so this instance has no `LC_BUILD_SHA` and shows no 
 | `notifications_sent` | Notification de-dup keys (pruned after 4 days) |
 | `issues` | The in-app issue log (`ISS-n` = `number`) |
 | `user_activity` | `(user_id, day)`: one row per account per UTC day it made a signed-in request (API tokens don't count). Basis for usage metrics; backfilled from sign-ups, sign-ins, sessions and snapshots by its migration |
+| `ext_files` | Extensions' files (`lc.files`, bytes in `data`): per user and extension, with `sha256`, an optional idempotency `idem_key`, and server-made thumbnails (`variant_of` + `variant = 'thumb'`, made only when the optional `sharp` package is installed, as in the Docker image) |
+| `upload_tickets` | One-time upload links agents get over the MCP (`spec`: file name, type, key, what to record); expired ones are deleted when the next is made |
 | `app_kv` | `vapid`: Web Push keys. **Losing them unsubscribes every device.** `umami_metrics_day`: last day reported to Umami. |
 
 Every device also keeps a copy of its user's planner in the browser. Signing out removes it, and signing in as another account on the same browser starts clean.

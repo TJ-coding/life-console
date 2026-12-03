@@ -7,7 +7,7 @@
 //   Project: which questions are open, and what is each one's experiment doing? what's due next?
 //   Selected experiment: what's the plan so far, what happened, what backs it?
 //   Overview: what's due next, and where does each project stand?
-import { makeModel, cleanRows, Q_STATUS, X_STATUS, STAGES, isOpen, daysTo, todayISO, questionGlance, T } from './model.js'
+import { makeModel, cleanRows, Q_STATUS, X_STATUS, STAGES, isOpen, isActive, daysTo, todayISO, questionGlance, T } from './model.js'
 import { figureTex, tableTex, parseCsv, bytes } from './latex.js'
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -22,13 +22,14 @@ function due(date, today = todayISO()) {
   if (n === null) return null
   return { text: n < 0 ? `${-n}d late` : n === 0 ? 'today' : `in ${n}d`, cls: n < 0 ? 'lc-danger' : n <= 2 ? 'lc-warn' : 'lc-muted', md: String(date).slice(5).replace('-', '/') }
 }
-const X_GLYPH = { idea: '·', planned: '◯', running: '▶', analysing: '◐', done: '✓', abandoned: '✗' }
+const X_GLYPH = { idea: '·', planned: '◯', running: '▶', waiting: '⏸', analysing: '◐', done: '✓', abandoned: '✗' }
 const Q_GLYPH = { open: '◯', testing: '!', answered: '✓', dropped: '✗' }
 const xStatus = (x) => `<span class="st st-${esc(x.status)}" title="${esc(X_STATUS[x.status])}">${X_GLYPH[x.status] ?? ''} ${esc(X_STATUS[x.status] ?? x.status)}</span>`
 const outcome = (x) => ({ supports: '<span class="lc-ok" title="Supports the hypothesis">✓</span>', refutes: '<span class="lc-danger" title="Refutes the hypothesis">✗</span>', inconclusive: '<span class="lc-warn" title="Inconclusive">~</span>' }[x.outcome] ?? '')
 
 /** The optional parts of an experiment's plan, in the order they're offered. */
 const X_FIELDS = [
+  { key: 'waitingOn', label: 'Waiting on', ph: 'A job, data, a reply…', when: (x) => x.status === 'waiting' },
   { key: 'hypothesis', label: 'Hypothesis', ph: 'If … then …, because …', area: true },
   { key: 'dv', label: 'Measures', ph: 'Metric or benchmark' },
   { key: 'iv', label: 'Varies', ph: 'What you change' },
@@ -37,6 +38,14 @@ const X_FIELDS = [
   { key: 'success', label: 'Success if', ph: 'The result that would support the hypothesis', area: true },
   { key: 'start', label: 'Start', date: true },
   { key: 'due', label: 'Due date', date: true, hint: 'Shows on Deadlines and Today' },
+]
+/** Where an experiment's work lives: offered in their own section. */
+const WHERE_FIELDS = [
+  { key: 'repo', label: 'Repo', ph: 'e.g. github.com/you/project' },
+  { key: 'branch', label: 'Branch', ph: 'e.g. exp/sliding-cutoff' },
+  { key: 'folder', label: 'Folder', ph: 'Where the code is, e.g. experiments/35_sliding_cutoff' },
+  { key: 'output', label: 'Output', ph: 'Where results go, e.g. $DATA_DIR/35_sliding_cutoff' },
+  { key: 'jobs', label: 'Jobs', ph: 'Job ids, e.g. slurm 812345, 812346' },
 ]
 const Q_FIELDS = [
   { key: 'why', label: 'Why it matters', ph: 'The gap or motivation behind it', area: true },
@@ -49,6 +58,7 @@ const P_FIELDS = [
 
 export const STYLES = `
 :host { display: block; }
+.lab [hidden] { display: none !important; }
 .lab { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
 .lab .ghost { background: transparent; border: 1px solid transparent; color: var(--text); font: inherit; padding: 2px 4px; border-radius: 2px; min-width: 0; }
 .lab .ghost:hover { border-color: var(--border); }
@@ -102,6 +112,16 @@ export const STYLES = `
 .lab .x.st-running, .lab .x.st-analysing { border-color: color-mix(in srgb, var(--info) 45%, var(--border)); }
 .lab .x.st-done { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .lab .x.st-abandoned, .lab .x.st-idea { opacity: .7; }
+.lab .x.st-waiting { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.lab .st-waiting { color: var(--warn); }
+.lab .x.also { border-style: dashed; opacity: .8; }
+.lab .x.also .no { color: var(--muted); }
+.lab .subwrap { display: flex; flex-direction: column; margin-top: 4px; }
+.lab .q.subq { border-left-width: 2px; }
+.lab .q.subq .nm { font-size: 13px; }
+.lab .wait-on { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.lab .prov { font-size: 11.5px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; word-break: break-all; }
+.lab .prov code { font-family: var(--mono, monospace); font-size: 11px; }
 .lab .no { font-size: 11px; color: var(--info); white-space: nowrap; }
 .lab .q .no { color: var(--accent); }
 .lab .st { font-size: 11px; white-space: nowrap; color: var(--muted); }
@@ -172,6 +192,7 @@ export const STYLES = `
 @media (max-width: 700px) {
   .lab .hero .big { font-size: 26px; } .lab .hero .ttl { font-size: 18px; }
   .lab .prow { grid-template-columns: 1fr auto; } .lab .prow .rq { display: none; }
+  .lab .seg { display: flex; flex-wrap: wrap; } .lab .seg button { flex: 1 0 auto; border-bottom: 1px solid var(--border); }
 }
 `
 
@@ -180,6 +201,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const m = makeModel(lc)
   try { m.reconcile() } catch (e) { console.warn('lab: reconcile', e) }
   const url = (id, download = false) => (id ? lc.files.url(id, { download }) : '')
+  /** A big image's small copy (made by the server), for thumbnails and the panel; the original opens on click. */
+  const thumb = (id) => (id ? lc.files.url(id, { thumb: true }) : '')
   /** Rows of an uploaded CSV/TSV, read once (by file id). */
   const csvRows = new Map()
   const isImage = (e) => e.kind === 'figure' && /^image\//.test(e.mime ?? '')
@@ -193,10 +216,18 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const project = () => byId(T.project, query.p) ?? (projects().length === 1 && !query.all ? projects()[0] : null)
   if (query.s) { const r = lc.data.list(T.experiment).concat(lc.data.list(T.question)).find((x) => x.id === query.s); if (r) ui.sel = r.ref }
 
-  /** RQ and EX numbers, as Strategy numbers PSGs and SIGs: RQ1, EX1.2 (display only: order within the project). */
+  /**
+   * RQ and EX numbers, as Strategy numbers PSGs and SIGs (display only: order within the parent), the same as the
+   * agents' brief: RQ1, its sub-questions RQ1.1, RQ1.2; experiments under RQ1 EX1.1, under RQ1.2 EX1.2.1.
+   */
   function numbers(p) {
     const n = new Map()
-    m.questions(p.ref).forEach((q, i) => { n.set(q.ref, `RQ${i + 1}`); m.experiments(q.ref).forEach((x, j) => n.set(x.ref, `EX${i + 1}.${j + 1}`)) })
+    const exps = (q, path) => m.experiments(q.ref).forEach((x, j) => n.set(x.ref, `EX${path}.${j + 1}`))
+    m.questions(p.ref).forEach((q, i) => {
+      n.set(q.ref, `RQ${i + 1}`)
+      m.subQuestions(q.ref).forEach((sq, k) => { n.set(sq.ref, `RQ${i + 1}.${k + 1}`); exps(sq, `${i + 1}.${k + 1}`) })
+      exps(q, `${i + 1}`)
+    })
     return n
   }
 
@@ -220,7 +251,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
   }
   /** The fields that have something (or were just asked for), then "+ …" for the rest. */
   function grow(r, fields) {
-    const shown = fields.filter((f) => (r[f.key] ?? '') !== '' || ui.reveal.has(`${r.id}:${f.key}`))
+    const shown = fields.filter((f) => (r[f.key] ?? '') !== '' || ui.reveal.has(`${r.id}:${f.key}`) || f.when?.(r))
     const rest = fields.filter((f) => !shown.includes(f))
     return `${shown.map((f) => field(r, f)).join('')}
       ${rest.length ? `<div class="chips">${rest.map((f) => `<button class="chip-add" data-reveal="${f.key}" data-ref="${esc(r.ref)}">+ ${esc(f.label)}</button>`).join('')}</div>` : ''}`
@@ -242,28 +273,44 @@ export function mountPage(el, lc, { query = {} } = {}) {
         <input data-add="question" data-ref="${esc(p.ref)}" placeholder="e.g. Does centered cosine remove hubness? (Enter)" aria-label="First research question">
       </div>`
     }
-    const cols = qs.map((q) => {
+    const xNode = (x) => {
+      const d = isOpen(x) ? due(x.due) : null
+      const evs = ui.showEv ? m.evidence(x.ref) : []
+      const also = m.alsoFor(x)
+      return `<div class="node x st-${esc(x.status)}${ui.sel === x.ref ? ' sel' : ''}" data-sel="${esc(x.ref)}">
+        <div class="r"><span class="mono no">${no.get(x.ref)}</span><span class="nm">${esc(x.title)}</span>${outcome(x)}</div>
+        <div class="r">${xStatus(x)}${x.status === 'waiting' && x.waitingOn ? `<span class="tiny lc-muted wait-on" title="Waiting on">${esc(x.waitingOn)}</span>` : ''}<span class="spacer"></span>${d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : ''}</div>
+        ${also.length ? `<div class="tiny lc-muted mono">also ${also.map((r) => esc(no.get(r) ?? '')).join(', ')}</div>` : ''}
+        ${evs.length ? `<div class="thumbs">${evs.slice(0, 6).map((e) => (isImage(e) ? `<img src="${esc(thumb(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="fx">${esc(extOf(e).slice(0, 5))}</span>`)).join('')}</div>` : ''}
+      </div>`
+    }
+    /** Experiments from other questions that also answer this one: a pointer, not a copy. */
+    const alsoNodes = (q) => m.alsoExperiments(q.ref).map((x) => `<div class="node x also st-${esc(x.status)}" data-sel="${esc(x.ref)}" title="Under ${esc(no.get(m.parentRef(x)) ?? '')}; also answers this question">
+        <div class="r"><span class="mono no">↳ ${no.get(x.ref) ?? ''}</span><span class="nm">${esc(x.title)}</span>${outcome(x)}</div></div>`).join('')
+    const addX = (q) => (ui.addingX === q.ref
+      ? `<input class="ghost addx-in" data-add="experiment" data-ref="${esc(q.ref)}" placeholder="Experiment name… (Enter)" aria-label="New experiment">`
+      : `<button class="addx" data-act="add-x" data-ref="${esc(q.ref)}">+ EX</button>`)
+    const qNode = (q, sub = false) => {
       const gl = questionGlance(m, q)
-      const xs = m.experiments(q.ref)
       const ev = m.supporting(q.ref)
-      return `<div class="col">
-        <div class="node q st-${esc(q.status)}${gl.needsEvidence ? ' warn' : ''}${ui.sel === q.ref ? ' sel' : ''}" data-sel="${esc(q.ref)}">
+      const warn = gl.needsEvidence || gl.openSubs
+      return `<div class="node q${sub ? ' subq' : ''} st-${esc(q.status)}${warn ? ' warn' : ''}${ui.sel === q.ref ? ' sel' : ''}" data-sel="${esc(q.ref)}">
           <div class="r"><span class="mono no">${no.get(q.ref)}</span><span class="nm">${esc(q.title)}</span></div>
-          <div class="r tiny mono"><span class="${gl.needsEvidence ? 'lc-warn' : q.status === 'answered' ? 'lc-ok' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : `${Q_GLYPH[q.status] ?? ''} ${esc(Q_STATUS[q.status] ?? q.status).toLowerCase()}`}</span><span class="spacer"></span>${ev.length ? `<span class="lc-muted">${icon('image', 'sm')}${ev.length}</span>` : ''}</div>
-        </div>
+          <div class="r tiny mono"><span class="${warn ? 'lc-warn' : q.status === 'answered' ? 'lc-ok' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : gl.openSubs ? '! sub-question open' : `${Q_GLYPH[q.status] ?? ''} ${esc(Q_STATUS[q.status] ?? q.status).toLowerCase()}`}</span><span class="spacer"></span>${gl.subs ? `<span class="lc-muted" title="Sub-questions answered">${gl.subsAnswered}/${gl.subs} sub</span>` : ''}${ev.length ? `<span class="lc-muted">${icon('image', 'sm')}${ev.length}</span>` : ''}</div>
+        </div>`
+    }
+    const cols = qs.map((q) => {
+      const subs = m.subQuestions(q.ref)
+      return `<div class="col">
+        ${qNode(q)}
         <div class="kids">
-          ${xs.map((x) => {
-            const d = isOpen(x) ? due(x.due) : null
-            const evs = ui.showEv ? m.evidence(x.ref) : []
-            return `<div class="node x st-${esc(x.status)}${ui.sel === x.ref ? ' sel' : ''}" data-sel="${esc(x.ref)}">
-              <div class="r"><span class="mono no">${no.get(x.ref)}</span><span class="nm">${esc(x.title)}</span>${outcome(x)}</div>
-              <div class="r">${xStatus(x)}<span class="spacer"></span>${d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : ''}</div>
-              ${evs.length ? `<div class="thumbs">${evs.slice(0, 6).map((e) => (isImage(e) ? `<img src="${esc(url(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="fx">${esc(extOf(e).slice(0, 5))}</span>`)).join('')}</div>` : ''}
-            </div>`
-          }).join('')}
-          ${ui.addingX === q.ref
-            ? `<input class="ghost addx-in" data-add="experiment" data-ref="${esc(q.ref)}" placeholder="Experiment name… (Enter)" aria-label="New experiment">`
-            : `<button class="addx" data-act="add-x" data-ref="${esc(q.ref)}">+ EX</button>`}
+          ${m.experiments(q.ref).map(xNode).join('')}
+          ${alsoNodes(q)}
+          ${addX(q)}
+          ${subs.map((sq) => `<div class="subwrap">${qNode(sq, true)}<div class="kids">${m.experiments(sq.ref).map(xNode).join('')}${alsoNodes(sq)}${addX(sq)}</div></div>`).join('')}
+          ${ui.addingSub === q.ref
+            ? `<input class="ghost addx-in" data-add="question" data-ref="${esc(q.ref)}" placeholder="Sub-question… (Enter)" aria-label="New sub-question">`
+            : `<button class="addx" data-act="add-sub" data-ref="${esc(q.ref)}">+ Sub-question</button>`}
         </div>
       </div>`
     }).join('')
@@ -290,12 +337,23 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (r.type === T.question) {
       const gl = questionGlance(m, r)
       const support = m.supporting(r.ref)
-      const candidates = m.experiments(r.ref).flatMap((x) => m.evidence(x.ref))
+      const sub = m.isSub(r)
+      const subs = sub ? [] : m.subQuestions(r.ref)
+      const xs = [...m.experiments(r.ref), ...subs.flatMap((sq) => m.experiments(sq.ref)), ...m.alsoExperiments(r.ref)]
+      const candidates = [...new Set(xs)].flatMap((x) => m.evidence(x.ref))
+      const parent = sub ? rec(m.parentRef(r)) : null
       return `<section class="lc-panel side">${head('Research question')}<div class="body">
         <textarea class="ghost title-in" data-field="title" data-ref="${esc(r.ref)}" rows="2" aria-label="Research question">${esc(r.title)}</textarea>
         <div class="seg" role="group" aria-label="Status">${Object.entries(Q_STATUS).map(([k, v]) => `<button class="${r.status === k ? 'on' : ''}" data-act="set" data-k="status" data-v="${k}" data-ref="${esc(r.ref)}">${Q_GLYPH[k]} ${esc(v)}</button>`).join('')}</div>
         ${gl.needsEvidence ? '<div class="lc-warn">Marked answered, but no evidence backs it yet. Pick a figure or table below.</div>' : ''}
+        ${gl.openSubs ? '<div class="lc-warn">Marked answered, but a sub-question is still open.</div>' : ''}
+        ${parent ? `<div class="tiny lc-muted">Sub-question of <a style="cursor:pointer" data-sel="${esc(parent.ref)}">${esc(no.get(parent.ref))} ${esc(parent.title)}</a></div>` : ''}
         ${grow(r, Q_FIELDS)}
+        ${sub ? '' : `<div class="sec"><div class="h">Sub-questions <span class="spacer"></span><span class="mono">${gl.subs ? `${gl.subsAnswered}/${gl.subs} answered` : ''}</span></div>
+          ${subs.map((sq) => `<div class="prow" data-sel="${esc(sq.ref)}" style="grid-template-columns:52px 1fr auto;padding:5px 0"><span class="mono no">${esc(no.get(sq.ref))}</span><span>${esc(sq.title)}</span><span class="tiny lc-muted">${Q_GLYPH[sq.status] ?? ''} ${esc(Q_STATUS[sq.status] ?? '').toLowerCase()}</span></div>`).join('')}
+          <input class="ghost" data-add="question" data-ref="${esc(r.ref)}" placeholder="+ Sub-question (Enter)" aria-label="New sub-question">
+          ${subs.length ? '<div class="tiny lc-muted">You set this question\'s status yourself: its sub-questions don\'t change it.</div>' : ''}
+        </div>`}
         <div class="sec"><div class="h">Evidence that answers it <span class="spacer"></span><span class="mono">${support.length}</span></div>
           ${candidates.length ? `<div class="evgrid">${candidates.map((e) => evThumb(e, m.supports(e, r.ref))).join('')}</div><div class="tiny lc-muted">Click a file to mark it as answering this question.</div>` : '<div class="lc-muted">Evidence comes from its experiments: add a figure or table to one, then mark it here.</div>'}
           ${candidates.map((e) => `<button hidden data-act="supports" data-ref="${esc(e.ref)}" data-q="${esc(r.ref)}"></button>`).join('')}
@@ -306,6 +364,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (r.type !== T.experiment) return ''
     const x = r
     const q = rec(m.parentRef(x))
+    const also = m.alsoFor(x).map(rec).filter(Boolean)
+    const allQs = m.allQuestions(p.ref)
     const evs = m.evidence(x.ref)
     const todos = m.todos(x)
     const d = isOpen(x) ? due(x.due) : null
@@ -314,12 +374,13 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const nums = { figure: 0, table: 0 }
     return `<section class="lc-panel side drop" tabindex="-1" data-drop="${esc(x.ref)}" data-paste="${esc(x.ref)}">${head('Experiment', d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : '')}<div class="body">
       <textarea class="ghost title-in" data-field="title" data-ref="${esc(x.ref)}" rows="1" aria-label="Experiment name">${esc(x.title)}</textarea>
-      <div class="seg" role="group" aria-label="Status">${['planned', 'running', 'analysing', 'done'].map((k) => `<button class="${x.status === k ? 'on' : ''}" data-act="set" data-k="status" data-v="${k}" data-ref="${esc(x.ref)}">${X_GLYPH[k]} ${esc(X_STATUS[k])}</button>`).join('')}</div>
+      <div class="seg" role="group" aria-label="Status">${['planned', 'running', 'waiting', 'analysing', 'done'].map((k) => `<button class="${x.status === k ? 'on' : ''}" data-act="set" data-k="status" data-v="${k}" data-ref="${esc(x.ref)}">${X_GLYPH[k]} ${esc(X_STATUS[k])}</button>`).join('')}</div>
       ${grow(x, X_FIELDS)}
+      <div class="sec"><div class="h">Where the work lives</div>${grow(x, WHERE_FIELDS)}</div>
       ${showResult ? `<div class="sec res-sec"><div class="h">Results</div>
         <div class="seg" role="group" aria-label="Outcome">${[['supports', '✓ Supports'], ['refutes', '✗ Refutes'], ['inconclusive', '~ Inconclusive']].map(([k, v]) => `<button class="${x.outcome === k ? 'on' : ''}" data-act="set" data-k="outcome" data-v="${x.outcome === k ? '' : k}" data-ref="${esc(x.ref)}">${v}</button>`).join('')}</div>
         ${grow(x, [{ key: 'results', label: 'What happened', ph: 'Numbers, observations, surprises', area: true }])}
-        ${evs.map((e) => resultItem(e, q, e.kind === 'figure' || e.kind === 'table' ? ++nums[e.kind] : 0)).join('')}
+        ${evs.map((e) => resultItem(e, [q, ...also].filter(Boolean), e.kind === 'figure' || e.kind === 'table' ? ++nums[e.kind] : 0)).join('')}
         ${ui.draft?.ref === x.ref ? tableEditor() : ''}
         <div class="chips">
           <label class="chip-add">+ Figure<input type="file" accept="image/*,application/pdf" multiple data-upload="${esc(x.ref)}" hidden></label>
@@ -336,36 +397,51 @@ export function mountPage(el, lc, { query = {} } = {}) {
         ${todos.map((t) => `<div class="tiny" style="${t.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${t.done ? '☑' : '☐'} ${esc(t.title)}</div>`).join('')}
         <input class="ghost" data-add="todo" data-ref="${esc(x.ref)}" placeholder="+ Next step (Enter)" aria-label="Next step">
       </div>
+      <div class="sec"><div class="h">Answers <span class="spacer"></span><span style="text-transform:none;letter-spacing:0">one experiment, several questions</span></div>
+        <div class="chips">
+          ${q ? `<span class="lc-chip mono" title="Where it sits">${esc(no.get(q.ref))}</span>` : ''}
+          ${also.map((aq) => `<span class="lc-chip mono" title="${esc(aq.title)}">${esc(no.get(aq.ref) ?? '')} <button class="addx" data-act="also" data-ref="${esc(x.ref)}" data-q="${esc(aq.ref)}" title="It doesn't answer this one">×</button></span>`).join('')}
+          ${allQs.length > 1 + also.length ? `<select class="tiny" data-act="also-add" data-ref="${esc(x.ref)}" aria-label="Also answers"><option value="">+ Also answers…</option>${allQs.filter((qq) => qq.ref !== q?.ref && !also.some((aq) => aq.ref === qq.ref)).map((qq) => `<option value="${esc(qq.ref)}">${esc(no.get(qq.ref))} ${esc(qq.title.slice(0, 40))}</option>`).join('')}</select>` : ''}
+        </div>
+      </div>
       <div class="sec"><div class="chips">
         ${!showResult ? `<button class="chip-add" data-reveal="result" data-ref="${esc(x.ref)}">+ Results: figures, tables</button>` : ''}
         <span class="spacer"></span>
-        <select class="tiny" data-act="move" data-ref="${esc(x.ref)}" title="Move to another research question">${m.questions(p.ref).map((qq) => `<option value="${esc(qq.ref)}"${qq.ref === q?.ref ? ' selected' : ''}>→ ${esc(no.get(qq.ref))} ${esc(qq.title.slice(0, 40))}</option>`).join('')}</select>
+        <select class="tiny" data-act="move" data-ref="${esc(x.ref)}" title="Move to another research question">${allQs.map((qq) => `<option value="${esc(qq.ref)}"${qq.ref === q?.ref ? ' selected' : ''}>→ ${esc(no.get(qq.ref))} ${esc(qq.title.slice(0, 40))}</option>`).join('')}</select>
         <button class="lc-btn sm" data-act="set" data-k="status" data-v="${x.status === 'abandoned' ? 'planned' : 'abandoned'}" data-ref="${esc(x.ref)}">${x.status === 'abandoned' ? 'Reopen' : 'Abandon'}</button>
         <button class="lc-btn sm danger" data-act="delete" data-ref="${esc(x.ref)}" title="Delete this experiment">${icon('delete', 'sm')}</button>
       </div></div>
     </div></section>`
   }
   function evThumb(e, answers) {
-    const pic = isImage(e) ? `<img src="${esc(url(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="mono">${esc(extOf(e))}</span>`
+    const pic = isImage(e) ? `<img src="${esc(thumb(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="mono">${esc(extOf(e))}</span>`
     return `<button class="ev${answers ? ' on' : ''}" data-act="supports-click" data-ref="${esc(e.ref)}" title="${esc(e.title)}">${pic}${answers ? '<span class="ans" title="Answers the question">✓</span>' : ''}</button>`
   }
   const tableHtml = (rows, max = 40) => `<div class="tbl-wrap"><table class="tbl">${rows.slice(0, max).map((r, i) => `<tr>${r.map((c) => (i ? `<td${/^[-+]?[\d.,]+%?$/.test(c) ? ' class="num"' : ''}>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table></div>${rows.length > max ? `<div class="tiny lc-muted">… ${rows.length - max} more rows</div>` : ''}`
-  /** One result: a figure or table shown as it will be in the paper (numbered, captioned), or a data file. */
-  function resultItem(e, q, n) {
-    const rq = q ? numbers(project()).get(q.ref) : ''
-    const answers = q && m.supports(e, q.ref)
+  /**
+   * One result: a figure or table shown as it will be in the paper (numbered, captioned), or a data file; with the
+   * label it goes by (yours, kept as typed; also its LaTeX \\label) and where it came from. qs: the questions its
+   * experiment answers (where it sits first), each offered as "Answers RQ1?".
+   */
+  function resultItem(e, qs, n) {
+    const nos = numbers(project())
     const what = e.kind === 'figure' ? `Figure ${n}` : e.kind === 'table' ? `Table ${n}` : 'File'
     let body = ''
-    if (isImage(e)) body = `<a href="${esc(url(e.fileId))}" target="_blank" rel="noopener"><img class="fig" src="${esc(url(e.fileId))}" alt="${esc(e.title)}" loading="lazy"></a>`
+    if (isImage(e)) body = `<a href="${esc(url(e.fileId))}" target="_blank" rel="noopener" title="Open the full-resolution file"><img class="fig" src="${esc(thumb(e.fileId))}" alt="${esc(e.title)}" loading="lazy"></a>`
     else if (e.rows) body = tableHtml(e.rows)
     else if (e.kind === 'table') body = csvRows.has(e.fileId) ? tableHtml(csvRows.get(e.fileId)) : `<div class="tiny lc-muted" data-csv="${esc(e.fileId)}">Loading table…</div>`
     else body = `<div class="file">${icon('description', 'sm')}<span class="mono tiny">${esc(e.name)} · ${esc(bytes(e.size))}</span></div>`
-    return `<figure class="res${answers ? ' answers' : ''}">
+    const answered = qs.some((q) => m.supports(e, q.ref))
+    const prov = [e.source ? `<span>from <code>${esc(e.source)}</code>${e.commit ? ` @ <code>${esc(e.commit)}</code>` : ''}</span>` : e.commit ? `<span>@ <code>${esc(e.commit)}</code></span>` : '', e.command ? `<span>by <code>${esc(e.command)}</code></span>` : ''].filter(Boolean).join('')
+    return `<figure class="res${answered ? ' answers' : ''}">
       ${e.kind === 'table' ? cap() : ''}${body}${e.kind !== 'table' ? cap() : ''}
+      ${prov ? `<div class="prov">${prov}</div>` : ''}
       <div class="acts">
-        ${q ? `<button class="lc-btn sm${answers ? ' primary' : ''}" data-act="supports" data-ref="${esc(e.ref)}" data-q="${esc(q.ref)}" title="Mark it as evidence that answers ${esc(rq)}">${answers ? `✓ Answers ${esc(rq)}` : `Answers ${esc(rq)}?`}</button>` : ''}
+        ${qs.map((q) => { const rq = nos.get(q.ref) ?? ''; const on = m.supports(e, q.ref); return `<button class="lc-btn sm${on ? ' primary' : ''}" data-act="supports" data-ref="${esc(e.ref)}" data-q="${esc(q.ref)}" title="Mark it as evidence that answers ${esc(rq)}">${on ? `✓ Answers ${esc(rq)}` : `Answers ${esc(rq)}?`}</button>` }).join('')}
         ${e.kind === 'figure' || e.kind === 'table' ? `<button class="lc-btn sm" data-act="latex" data-ref="${esc(e.ref)}">Copy LaTeX</button>` : ''}
         ${e.rows ? `<button class="lc-btn sm" data-act="edit-table" data-ref="${esc(e.ref)}">Edit</button>` : `<a class="lc-btn sm" href="${esc(url(e.fileId, true))}" download="${esc(e.name)}" title="Download">${icon('download', 'sm')}</a>`}
+        <span class="spacer"></span>
+        <input class="ghost mono tiny" style="width:120px" data-field="label" data-ref="${esc(e.ref)}" value="${esc(e.label ?? '')}" placeholder="Label" title="Your label for it, kept as typed (e.g. Table 35.1); also its LaTeX \\label" aria-label="Label">
         <button class="lc-btn sm danger" data-act="delete" data-ref="${esc(e.ref)}" title="Delete">${icon('delete', 'sm')}</button>
       </div>
     </figure>`
@@ -458,7 +534,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
           ${qs.map((q, j) => {
             const gl = questionGlance(m, q)
             return `<div class="prow" data-go="${esc(href({ p: p.id, s: q.id }))}"><span class="mono no rq">RQ${j + 1}</span><span>${esc(q.title)} <span class="tiny ${gl.needsEvidence ? 'lc-warn' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : `${Q_GLYPH[q.status]} ${esc(Q_STATUS[q.status]).toLowerCase()}`}</span></span>
-              <span class="xs">${m.experiments(q.ref).map((x) => { const dd = isOpen(x) ? due(x.due) : null; return `<span class="xchip st-${esc(x.status)}" title="${esc(x.title)}">${X_GLYPH[x.status]}${dd ? ` <span class="${dd.cls}">${esc(dd.text)}</span>` : ''}</span>` }).join('')}</span></div>`
+              <span class="xs">${[...m.experiments(q.ref), ...m.subQuestions(q.ref).flatMap((sq) => m.experiments(sq.ref))].map((x) => { const dd = isOpen(x) ? due(x.due) : null; return `<span class="xchip st-${esc(x.status)}" title="${esc(x.title)}">${X_GLYPH[x.status]}${dd ? ` <span class="${dd.cls}">${esc(dd.text)}</span>` : ''}</span>` }).join('')}</span></div>`
           }).join('') || '<div class="lc-muted" style="padding:10px 12px">No research questions yet.</div>'}
         </section>`
       }).join('')}
@@ -545,6 +621,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
     try {
       if (act === 'new-project') { ui.newProject = true; render(); focusSoon('[data-add="project"]') }
       else if (act === 'add-q') { ui.addingQ = true; render(); focusSoon('.canvas [data-add="question"]') }
+      else if (act === 'add-sub') { ui.addingSub = t.dataset.ref; render(); focusSoon(`[data-add="question"][data-ref="${CSS.escape(t.dataset.ref)}"]`) }
+      else if (act === 'also' && r) { m.toggleAlso(r, t.dataset.q); render() }
       else if (act === 'add-x') { ui.addingX = t.dataset.ref; render(); focusSoon(`[data-add="experiment"][data-ref="${CSS.escape(t.dataset.ref)}"]`) }
       else if (act === 'toggle-ev') { ui.showEv = !ui.showEv; render() }
       else if (act === 'more') { ui.more = !ui.more; render() }
@@ -571,7 +649,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const onKey = (e) => {
     const t = e.target
     if (e.key === 'Escape' && ui.draft) { ui.draft = null; render(); return }
-    if (e.key === 'Escape') { if (ui.addingX || ui.addingQ || ui.newProject) { ui.addingX = null; ui.addingQ = false; ui.newProject = false; render(); return } if (ui.sel) { ui.sel = null; render(); return } }
+    if (e.key === 'Escape') { if (ui.addingX || ui.addingQ || ui.addingSub || ui.newProject) { ui.addingX = null; ui.addingQ = false; ui.addingSub = null; ui.newProject = false; render(); return } if (ui.sel) { ui.sel = null; render(); return } }
     if (e.key !== 'Enter' || e.isComposing) return
     if (!t.dataset?.add) { if (t.dataset?.sel && t.classList.contains('node')) { ui.sel = t.dataset.sel; render() } return }
     if (t.tagName === 'TEXTAREA' && e.shiftKey) return
@@ -581,7 +659,13 @@ export function mountPage(el, lc, { query = {} } = {}) {
     try {
       const kind = t.dataset.add
       if (kind === 'project') { const p = m.addProject(v); ui.newProject = false; lc.ui.navigate(href({ p: p.id })); return }
-      if (kind === 'question') { const q = m.addQuestion(t.dataset.ref, v); ui.addingQ = false; ui.sel = q.ref }
+      if (kind === 'question') {
+        const q = m.addQuestion(t.dataset.ref, v)
+        const fromPanel = !!t.closest('.side')
+        ui.addingQ = false; ui.addingSub = null
+        if (fromPanel) { render(); focusSoon('.side [data-add="question"]'); return } // keep adding sub-questions
+        ui.sel = q.ref
+      }
       if (kind === 'experiment') { const x = m.addExperiment(t.dataset.ref, v); ui.addingX = null; ui.sel = x.ref }
       if (kind === 'log') m.addLog(rec(t.dataset.ref), v)
       if (kind === 'todo') { m.addTodo(rec(t.dataset.ref), v); lc.ui.toast('Added to your todos') }
@@ -598,6 +682,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       if (t.dataset.field) { m.update(r, { [t.dataset.field]: t.value }); dirty = true }
       else if (t.dataset.act === 'plan') { m.setPlan(r, t.value || null); dirty = true }
       else if (t.dataset.act === 'move') { m.reparent(r, t.value); dirty = true }
+      else if (t.dataset.act === 'also-add' && t.value) { m.toggleAlso(r, t.value); render() }
     } catch (err) { fail(err); render() }
   }
   const onFocusOut = () => setTimeout(() => { if (dirty && !busy()) render() }, 0)
@@ -627,7 +712,7 @@ export function mountTodayCard(el, lc) {
   const draw = () => {
     const open = m.openExperiments()
     if (!open.length) { el.innerHTML = ''; return }
-    const running = open.filter((o) => o.x.status === 'running' || o.x.status === 'analysing').length
+    const running = open.filter((o) => isActive(o.x)).length
     const next = open.find((o) => o.x.due)
     const d = next ? due(next.x.due) : null
     el.innerHTML = `<div class="lc-card" style="cursor:pointer" data-go="${esc(next ? href({ p: next.p.id, s: next.x.id }) : PAGE)}">

@@ -5,11 +5,15 @@
 //   levels    a tree held by `partOf` links, root first, e.g. Project → Question → Experiment. Each level: type,
 //             prefix (labels: the root RP-01, deeper levels prefix + their indices below the root, RQ1, EX1.2, as the
 //             page numbers them, by `order` then creation), status / closed (what counts as done), due, log, fields
-//             (field → the name the person knows it by).
+//             (field → the name the person knows it by), nest (1: a record may also sit under one of its own type,
+//             one level deep, e.g. RQ1.1 under RQ1; the level below may hang under either), also (a link, e.g.
+//             'serves', from a record to more parents of the level above it: an experiment for RQ1 and RQ4).
 //   results   records that hang under a level (partOf), e.g. figures and tables: caption, kind (numbered per parent
 //             as "Figure 1", "Table 1"), rows (a table kept in the record), file, answers (the link that says a
-//             result answers something).
-//   flags     records worth a warning: `when` its fields match and it has no `without.link` from `without.from`.
+//             result answers something), and the fields that hold the person's own label, the file's name, type,
+//             size and sha256, and where it came from (source, commit, command).
+//   flags     records worth a warning: `when` its fields match, and it has no `without.link` from `without.from`,
+//             or (openKids) one of its own type under it is still open.
 //
 // Pure functions: the planner document in, text out. Labels also work as refs in change_extension_data (resolve).
 import { localDate } from './schedule.mjs'
@@ -21,22 +25,34 @@ const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); 
 const pad = (n) => String(n).padStart(2, '0')
 const isStr = (v) => typeof v === 'string' && v.length > 0 && v.length <= 60
 
+/** A level's fields as [field, name] pairs, in order: stored as pairs, or (briefs cleaned before) as an object. */
+const pairs = (f) => (Array.isArray(f) ? f.filter((p) => Array.isArray(p) && p.length === 2) : Object.entries(f && typeof f === 'object' ? f : {}))
+
+/** The fields a results config may name (each the record's field that holds it). */
+const RESULT_KEYS = ['type', 'caption', 'kind', 'rows', 'file', 'answers', 'label', 'name', 'mime', 'size', 'sha256', 'source', 'commit', 'command']
+
 /** A manifest's `brief`, cleaned for the registry: only the known keys and shapes; null if it isn't one. */
 export function cleanBrief(b) {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return null
-  const fields = (f) => Object.fromEntries(Object.entries(f && typeof f === 'object' ? f : {}).filter(([k, v]) => isStr(k) && isStr(v)).slice(0, 30))
+  const fields = (f) => Object.fromEntries(pairs(f).filter(([k, v]) => isStr(k) && isStr(v)).slice(0, 30))
   const levels = (Array.isArray(b.levels) ? b.levels : []).slice(0, 5).filter((l) => isStr(l?.type)).map((l) => ({
     type: l.type, prefix: isStr(l.prefix) ? l.prefix.slice(0, 6) : '#',
     ...(isStr(l.title) ? { title: l.title } : {}), ...(isStr(l.status) ? { status: l.status } : {}),
     ...(Array.isArray(l.closed) ? { closed: l.closed.filter(isStr).slice(0, 10) } : {}),
-    ...(isStr(l.due) ? { due: l.due } : {}), ...(isStr(l.log) ? { log: l.log } : {}), fields: fields(l.fields),
+    // as [field, name] pairs: the registry keeps manifests as jsonb, which reorders an object's keys, and the order
+    // says which fields matter most (the open list shows the first few that are filled in)
+    ...(isStr(l.due) ? { due: l.due } : {}), ...(isStr(l.log) ? { log: l.log } : {}), fields: Object.entries(fields(l.fields)),
+    ...(Number(l.nest) >= 1 ? { nest: 1 } : {}), ...(isStr(l.also) ? { also: l.also } : {}),
   }))
   if (!levels.length) return null
+  delete levels[0].nest // the root level is never nested
+  delete levels[0].also
   const r = b.results && typeof b.results === 'object' && isStr(b.results.type) ? b.results : null
-  const results = r ? Object.fromEntries(['type', 'caption', 'kind', 'rows', 'file', 'answers'].filter((k) => isStr(r[k])).map((k) => [k, r[k]]).concat([['number', (Array.isArray(r.number) ? r.number : []).filter(isStr).slice(0, 5)]])) : null
+  const results = r ? Object.fromEntries(RESULT_KEYS.filter((k) => isStr(r[k])).map((k) => [k, r[k]]).concat([['number', (Array.isArray(r.number) ? r.number : []).filter(isStr).slice(0, 5)]])) : null
   const flags = (Array.isArray(b.flags) ? b.flags : []).slice(0, 10).filter((f) => isStr(f?.type) && isStr(f?.say)).map((f) => ({
     type: f.type, say: f.say.slice(0, 120), when: fields(f.when),
     ...(isStr(f.without?.link) && isStr(f.without?.from) ? { without: { link: f.without.link, from: f.without.from } } : {}),
+    ...(f.openKids === true ? { openKids: true } : {}),
   }))
   const out = { ...(isStr(b.title) ? { title: b.title } : {}), levels, ...(results ? { results } : {}), flags }
   return JSON.stringify(out).length <= MAX_CONFIG ? out : null
@@ -53,25 +69,41 @@ export function treeOf(state, cfg) {
   const byLabel = new Map() // 'RP-01 EX1.2' and, when unique, 'EX1.2' → ref
   const count = new Map()
   const roots = []
+  const register = (key, full, ref) => {
+    byLabel.set(full, ref)
+    count.set(key, (count.get(key) ?? 0) + 1)
+    byLabel.set(`${key}#${count.get(key)}`, ref)
+  }
+  /** One record as a node: its label from its path, then what's under it (its own type first, if nested). */
+  const make = (r, level, p, i, root, parentRef, depth) => {
+    const lv = cfg.levels[level]
+    const label = level === 0 ? `${lv.prefix}-${pad(i + 1)}` : `${lv.prefix}${p.join('.')}`
+    const node = { r, ref: refOf(r), level, lv, label, root: level === 0 ? null : root, parent: parentRef, depth }
+    node.full = level === 0 ? label : `${root.label} ${label}`
+    nodes.set(node.ref, node)
+    register(label, node.full, node.ref)
+    const top = level === 0 ? node : root
+    const sub = level > 0 && depth < (lv.nest ?? 0)
+      ? ents.filter((x) => x.type === lv.type && parentOf.get(refOf(x)) === node.ref).sort(byOrder).map((x, k) => make(x, level, [...p, k + 1], k, top, node.ref, depth + 1))
+      : []
+    node.kids = [...sub, ...walk(level + 1, node.ref, p, top)]
+    return node
+  }
   const walk = (level, parentRef, path, root) => {
     const lv = cfg.levels[level]
     if (!lv) return []
     const rows = ents.filter((r) => r.type === lv.type && (level === 0 ? true : parentOf.get(refOf(r)) === parentRef)).sort(byOrder)
-    return rows.map((r, i) => {
-      const p = level === 0 ? [] : [...path, i + 1]
-      const label = level === 0 ? `${lv.prefix}-${pad(i + 1)}` : `${lv.prefix}${p.join('.')}`
-      const node = { r, ref: refOf(r), level, lv, label, root: level === 0 ? null : root, parent: parentRef }
-      node.full = level === 0 ? label : `${root.label} ${label}`
-      nodes.set(node.ref, node)
-      byLabel.set(node.full, node.ref)
-      count.set(label, (count.get(label) ?? 0) + 1)
-      byLabel.set(`${label}#${count.get(label)}`, node.ref)
-      node.kids = walk(level + 1, node.ref, p, level === 0 ? node : root)
-      return node
-    })
+    return rows.map((r, i) => make(r, level, level === 0 ? [] : [...path, i + 1], i, root, parentRef, 0))
   }
   roots.push(...walk(0, null, [], null))
   for (const [label, n] of count) if (n === 1) byLabel.set(label, byLabel.get(`${label}#1`))
+  // more parents through the level's `also` link (an experiment that also serves RQ4): parent ref → [node]
+  const also = new Map()
+  for (const n of nodes.values()) {
+    if (!n.lv.also) continue
+    n.also = rels.filter((l) => l.s === n.ref && l.p === n.lv.also && nodes.get(l.o)?.level === n.level - 1 && l.o !== n.parent).map((l) => l.o)
+    for (const o of n.also) also.set(o, [...(also.get(o) ?? []), n])
+  }
   // results under any node, numbered per parent by kind
   const results = new Map() // parent ref → [{ r, ref, what }]
   const rc = cfg.results
@@ -82,11 +114,15 @@ export function treeOf(state, cfg) {
       const list = results.get(par) ?? []
       const kind = rc.kind ? String(r[rc.kind] ?? '') : ''
       const n = rc.number?.includes(kind) ? list.filter((x) => x.kind === kind).length + 1 : 0
-      list.push({ r, ref: refOf(r), kind, what: n ? `${kind[0].toUpperCase()}${kind.slice(1)} ${n}` : kind || 'result', parent: par })
+      const x = { r, ref: refOf(r), kind, what: n ? `${kind[0].toUpperCase()}${kind.slice(1)} ${n}` : kind || 'result', parent: par }
+      list.push(x)
       results.set(par, list)
+      // 'RP-01 EX1.2 Figure 1', and 'EX1.2 Figure 1' when that's unique: a result's label works as a ref too
+      if (n) { const pn = nodes.get(par); register(`${pn.label} ${x.what}`, `${pn.full} ${x.what}`, x.ref) }
     }
+    for (const [label, c] of count) if (c === 1 && !byLabel.has(label)) byLabel.set(label, byLabel.get(`${label}#1`))
   }
-  return { roots, nodes, byLabel, results, rels }
+  return { roots, nodes, byLabel, results, rels, also }
 }
 
 /** A label ('EX1.2', 'RP-02 EX1.2') to its `type/id`; anything that already looks like a ref passes through. */
@@ -99,6 +135,14 @@ export function resolve(state, cfg, ref) {
   const many = [...t.nodes.values()].filter((n) => n.label === s).map((n) => n.full)
   if (many.length > 1) throw bad(`${s} is in more than one project: say which, e.g. '${many[0]}' (${many.join(', ')})`)
   return s
+}
+
+/** A record's label as the brief shows it ('RP-01 EX1.2', or 'RP-01 EX1.2 Figure 3' for a result); '' if none. */
+export function labelOf(state, cfg, ref, t = treeOf(state, cfg)) {
+  const n = t.nodes.get(ref)
+  if (n) return n.full
+  const x = [...t.results.values()].flat().find((y) => y.ref === ref)
+  return x ? `${t.nodes.get(x.parent)?.full ?? ''} ${x.what}`.trim() : ''
 }
 
 const tzOf = (state) => state?.settings?.timezone || 'UTC'
@@ -129,8 +173,8 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
       const d = dueOf(n)
       const path = ancestry(t, n).slice(0, -1).map((a) => `${a.label} ${clip(a.r.title, 60)}`).join(' › ')
       lines.push(`- ${n.full} ${clip(n.r.title, 90)}: ${[status(n), d ? `due ${d} (${rel(daysTo(d, today))})` : 'no due date', res(n).length ? `${res(n).length} result${res(n).length === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}`)
-      lines.push(`    under ${path}`)
-      const plan = Object.entries(n.lv.fields).filter(([k]) => n.r[k] && k !== n.lv.due).slice(0, 4).map(([k, name]) => `${name}: ${clip(n.r[k], 140)}`)
+      lines.push(`    under ${path}${n.also?.length ? ` (also for ${n.also.map((o) => t.nodes.get(o).label).join(', ')})` : ''}`)
+      const plan = pairs(n.lv.fields).filter(([k]) => n.r[k] && k !== n.lv.due).slice(0, 4).map(([k, name]) => `${name}: ${clip(n.r[k], 140)}`)
       if (plan.length) lines.push(`    ${plan.join(' · ')}`)
       const last = n.lv.log && Array.isArray(n.r[n.lv.log]) ? n.r[n.lv.log][0] : null
       if (last?.text) lines.push(`    last log ${String(last.at ?? '').slice(0, 10)}: ${clip(last.text, 140)}`)
@@ -145,6 +189,7 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
       if (n.r.type !== f.type) continue
       if (!Object.entries(f.when ?? {}).every(([k, v]) => String(n.r[k] ?? '') === v)) continue
       if (f.without && t.rels.some((l) => l.o === n.ref && l.p === f.without.link && l.s.startsWith(`${f.without.from}/`))) continue
+      if (f.openKids && !n.kids.some((k) => k.r.type === n.r.type && !isClosed(k))) continue
       warn.push(`- ${n.full} ${clip(n.r.title, 90)}: ${f.say}`)
     }
   }
@@ -159,13 +204,16 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
     if (isClosed(n) && n.r.results) bits.push(`found: ${clip(n.r.results, 140)}`)
     const rs = res(n)
     if (rs.length) bits.push(rs.map((x) => `${x.what}${x.r[cfg.results.caption] ? ` "${clip(x.r[cfg.results.caption], 50)}"` : ''}`).join(', '))
-    if (n.level === 0 && n.lv.fields.aim && n.r.aim) bits.push(`aim: ${clip(n.r.aim, 120)}`)
+    if (n.also?.length) bits.push(`also for ${n.also.map((o) => t.nodes.get(o).label).join(', ')}`)
+    if (n.level === 0 && pairs(n.lv.fields).some(([k]) => k === 'aim') && n.r.aim) bits.push(`aim: ${clip(n.r.aim, 120)}`)
     lines.push(`${ind}${n.label} ${clip(n.r.title, 100)}${bits.filter(Boolean).length ? ` (${bits.filter(Boolean).join('; ')})` : ''}`)
     // closed items stay when they found something (context for what to do next); the rest fold away
-    const kids = n.kids.filter((k) => all || !isClosed(k) || k.kids.length || k.r.outcome || k.r.results || res(k).length)
+    const kids = n.kids.filter((k) => all || k.level !== leafLevel || !isClosed(k) || k.kids.length || k.r.outcome || k.r.results || res(k).length)
     for (const k of kids) draw(k, depth + 1)
     const hidden = n.kids.length - kids.length
     if (hidden) lines.push(`${ind}  … ${hidden} closed with nothing recorded (all: true shows them)`)
+    const extra = t.also.get(n.ref) ?? []
+    if (extra.length) lines.push(`${ind}  ↳ also ${extra.map((k) => `${k.label} ${clip(k.r.title, 60)}${status(k) ? ` (${status(k)})` : ''}`).join('; ')}`)
   }
   for (const r of t.roots) draw(r, 0)
   lines.push('', `One item in full (plan, log, results, linked tasks): extension_brief with item, e.g. '${[...t.nodes.values()].find((n) => n.level === leafLevel)?.full ?? t.roots[0].label}'.`,
@@ -189,23 +237,25 @@ function detail(state, cfg, t, ref, today) {
   }
   const lines = [`# ${n.full} ${n.r.title}`, `ref ${n.ref}`]
   for (const a of ancestry(t, n).slice(0, -1)) {
-    const extra = Object.entries(a.lv.fields).filter(([k]) => a.r[k]).slice(0, 3).map(([k, name]) => `${name}: ${clip(a.r[k], 200)}`)
+    const extra = pairs(a.lv.fields).filter(([k]) => a.r[k]).slice(0, 3).map(([k, name]) => `${name}: ${clip(a.r[k], 200)}`)
     lines.push(`in ${a.label} ${a.r.title}${extra.length ? ` (${extra.join('; ')})` : ''}`)
   }
+  if (n.also?.length) lines.push(`also for ${n.also.map((o) => `${t.nodes.get(o).label} ${t.nodes.get(o).r.title}`).join('; ')}`)
   lines.push('')
   if (n.lv.status && n.r[n.lv.status]) lines.push(`status: ${n.r[n.lv.status]}`)
   if (n.lv.due && n.r[n.lv.due]) lines.push(`due: ${n.r[n.lv.due]} (${rel(daysTo(n.r[n.lv.due], today))})`)
-  for (const [k, name] of Object.entries(n.lv.fields)) if (k !== n.lv.due && n.r[k] !== undefined && n.r[k] !== '') lines.push(`${name}: ${typeof n.r[k] === 'string' ? n.r[k] : JSON.stringify(n.r[k])}`)
-  const empty = Object.entries(n.lv.fields).filter(([k]) => n.r[k] === undefined || n.r[k] === '').map(([, name]) => name)
+  for (const [k, name] of pairs(n.lv.fields)) if (k !== n.lv.due && n.r[k] !== undefined && n.r[k] !== '') lines.push(`${name}: ${typeof n.r[k] === 'string' ? n.r[k] : JSON.stringify(n.r[k])}`)
+  const empty = pairs(n.lv.fields).filter(([k]) => n.r[k] === undefined || n.r[k] === '').map(([, name]) => name)
   if (empty.length) lines.push(`(not filled in: ${empty.join(', ')})`)
   const rs = t.results.get(n.ref) ?? []
   if (rs.length) { lines.push('', 'Results:'); for (const r of rs) lines.push(...resultLines(state, cfg, t, r, false)) }
-  if (n.kids.length) {
-    lines.push('', `${n.kids[0].lv.prefix} under it:`)
-    for (const k of n.kids) {
+  const fromOthers = t.also.get(n.ref) ?? []
+  if (n.kids.length || fromOthers.length) {
+    lines.push('', 'Under it:')
+    for (const k of [...n.kids, ...fromOthers]) {
       const st = k.lv.status ? k.r[k.lv.status] : ''
       const sum = [st, k.r.outcome ? `outcome ${k.r.outcome}` : '', k.r.results ? `found: ${clip(k.r.results, 160)}` : '', (t.results.get(k.ref) ?? []).map((x) => x.what).join(', ')].filter(Boolean).join('; ')
-      lines.push(`- ${k.label} ${clip(k.r.title, 100)}${sum ? ` (${sum})` : ''}`)
+      lines.push(`- ${k.label} ${clip(k.r.title, 100)}${sum ? ` (${sum})` : ''}${k.parent !== n.ref ? ` [from ${t.nodes.get(k.parent)?.label}, also for this]` : ''}`)
     }
   }
   // what the sibling items found (context for planning the next one)
@@ -225,8 +275,15 @@ function resultLines(state, cfg, t, x, full) {
   const rc = cfg.results
   const r = x.r
   const answers = rc.answers ? t.rels.filter((l) => l.s === x.ref && l.p === rc.answers).map((l) => t.nodes.get(l.o)?.label).filter(Boolean) : []
-  const head = `- ${x.what}${rc.caption && r[rc.caption] ? `: ${r[rc.caption]}` : ''} (ref ${x.ref}${rc.file && r[rc.file] ? `, file ${r[rc.file]}${r.name ? ` ${r.name}` : ''}` : ''}${answers.length ? `, answers ${answers.join(', ')}` : ''})`
+  const f = (k) => (rc[k] && r[rc[k]] !== undefined && r[rc[k]] !== '' ? r[rc[k]] : null)
+  const fileBits = f('file') ? [`file ${f('file')}${f('name') ? ` ${f('name')}` : ''}`, f('size') ? `${f('size')} bytes` : '', full && f('sha256') ? `sha256 ${f('sha256')}` : ''].filter(Boolean).join(', ') : ''
+  // a label the page made from the caption says nothing new; one given by hand ('Table 35.1') is shown as given
+  const auto = (v) => String(v ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48)
+  const own = f('label') && f('label') !== auto(f('caption')) && f('label') !== auto(f('name')?.replace(/\.[^.]+$/, '')) ? f('label') : ''
+  const head = `- ${x.what}${own ? ` [${own}]` : ''}${f('caption') ? `: ${f('caption')}` : ''} (ref ${x.ref}${fileBits ? `, ${fileBits}` : ''}${answers.length ? `, answers ${answers.join(', ')}` : ''})`
   const out = [head]
+  const from = [f('source'), f('commit') ? `@ ${f('commit')}` : '', f('command') ? `by \`${clip(f('command'), full ? 400 : 120)}\`` : ''].filter(Boolean).join(' ')
+  if (from) out.push(`    from ${from}`)
   const rows = rc.rows && Array.isArray(r[rc.rows]) ? r[rc.rows] : null
   if (rows?.length) {
     const max = full ? 200 : 6

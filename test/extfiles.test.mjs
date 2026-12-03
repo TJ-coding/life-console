@@ -8,7 +8,7 @@ import pg from 'pg'
 import { loadConfig } from '../server/config.mjs'
 import { connect, runMigrations } from '../server/db/index.mjs'
 import { createApp } from '../server/app.mjs'
-import { cleanName, cleanType, FILE_LIMITS } from '../server/files.mjs'
+import { cleanName, cleanType, FILE_LIMITS, THUMB, loadSharp } from '../server/files.mjs'
 
 const ADMIN_URL = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL
 if (!ADMIN_URL) throw new Error('set TEST_DATABASE_URL')
@@ -159,6 +159,47 @@ test('files: limits', async () => {
   assert.equal(cleanName(''), 'file')
   assert.equal(cleanType('text/csv; charset=utf-8'), 'text/csv')
   assert.equal(cleanType('nonsense'), 'application/octet-stream')
+})
+
+test('files: an idempotency key returns the file already saved; a sha256 that differs saves nothing', async () => {
+  const one = await bob('POST', '/api/files', { plugin: 'alice/research', name: 'k.png', type: 'image/png', data: b64(PNG), key: 'fig-35-1' })
+  assert.equal(one.status, 201, one.text)
+  const again = await bob('POST', '/api/files', { plugin: 'alice/research', name: 'k.png', type: 'image/png', data: b64(PNG), key: 'fig-35-1' })
+  assert.equal(again.body.id, one.body.id, 'a retry gets the same file')
+  assert.equal(again.body.reused, true)
+  assert.equal((await bob('POST', '/api/files', { plugin: 'alice/research', name: 'k.png', data: b64('other bytes'), key: 'fig-35-1' })).status, 409, 'the key named other bytes')
+  assert.equal((await bob('POST', '/api/files', { plugin: 'alice/research', name: 'k.png', data: b64(PNG), key: 'has space' })).status, 400)
+  const before = (await bob('GET', '/api/files?plugin=alice/research')).body.files.length
+  const wrong = await bob('POST', '/api/files', { plugin: 'alice/research', name: 's.png', data: b64(PNG), sha256: '0'.repeat(64) })
+  assert.equal(wrong.status, 422)
+  assert.match(wrong.body.error, /nothing was saved/)
+  assert.equal((await bob('GET', '/api/files?plugin=alice/research')).body.files.length, before)
+  const right = await bob('POST', '/api/files', { plugin: 'alice/research', name: 's.png', data: b64(PNG), sha256: crypto.createHash('sha256').update(PNG).digest('hex') })
+  assert.equal(right.status, 201)
+})
+
+test('files: a big image gets a thumbnail on the server; lists hide it; it goes with the file', async (t) => {
+  const sharp = await loadSharp()
+  if (!sharp) return t.skip('sharp is not installed')
+  const raw = crypto.randomBytes(900 * 600 * 3)
+  const big = await sharp(raw, { raw: { width: 900, height: 600, channels: 3 } }).png().toBuffer()
+  assert.ok(big.length > THUMB.minBytes)
+  const up = await bob('POST', '/api/files', { plugin: 'alice/research', name: 'full.png', type: 'image/png', data: b64(big) })
+  assert.equal(up.status, 201, up.text)
+  assert.equal(up.body.thumb, true)
+  const ls = (await bob('GET', '/api/files?plugin=alice/research')).body.files
+  assert.equal(ls.filter((f) => /thumb/.test(f.name)).length, 0, 'the thumbnail is not listed')
+  assert.equal(ls.find((f) => f.id === up.body.id).thumb, true)
+  const th = await bob('GET', `/api/files/${up.body.id}?size=thumb`)
+  assert.equal(th.status, 200)
+  assert.equal(th.headers.get('content-type'), 'image/webp')
+  const m = await sharp(th.bytes).metadata()
+  assert.equal(Math.max(m.width, m.height), THUMB.px)
+  assert.ok((await bob('GET', `/api/files/${up.body.id}`)).bytes.equals(big), 'the original stays full size')
+  assert.ok((await bob('GET', `/api/files/${fileId}?size=thumb`)).bytes.equals(PNG), 'no thumbnail: the file itself')
+  assert.equal((await alice('GET', `/api/files/${up.body.id}?size=thumb`)).status, 404, 'private, thumbnail too')
+  assert.equal((await bob('DELETE', `/api/files/${up.body.id}?plugin=alice/research`, {})).status, 200)
+  assert.equal((await conn.pool.query('select count(*)::int as n from ext_files where variant_of = $1', [up.body.id])).rows[0].n, 0)
 })
 
 test('files: deleting the account deletes its files', async () => {

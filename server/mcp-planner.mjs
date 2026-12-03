@@ -152,3 +152,61 @@ export function addDeadline(state, a) {
 }
 
 export { todoLine, deadlineLine }
+
+/**
+ * One strategic plan in full (MCP read_plan): what it's for, its goals (PSGs) and milestones (SIGs) with their target
+ * dates, criteria, progress and dependencies, its events, the tasks and deadlines linked to its goals, and the
+ * extension records that serve it. `id`: SP-01, a goal's name (its plan), or words of the title.
+ * opts.name(ref) → a label for an extension record ('RP-01 (tj-coding/lab)'), or ''.
+ */
+export function planDetail(state, id, { name = () => '' } = {}) {
+  if (!state) return 'The planner is empty.'
+  const plans = state.plans ?? []
+  const q = String(id ?? '').trim()
+  if (!q) throw bad(`id: a plan (${plans.map((p) => p.id).join(', ') || 'there are none'})`)
+  const low = q.toLowerCase()
+  const goalOf = (p) => [...(p.psgs ?? []), ...(p.sigs ?? [])].some((g) => String(g.no).toLowerCase() === low)
+  let p = plans.find((x) => String(x.id).toLowerCase() === low || String(x.planNo ?? '').toLowerCase() === low) ?? plans.find(goalOf)
+  if (!p) {
+    const words = low.split(/\s+/)
+    const hits = plans.filter((x) => words.every((w) => `${x.title} ${x.intent ?? ''} ${x.vision ?? ''}`.toLowerCase().includes(w)))
+    if (hits.length > 1) throw bad(`${q} matches several plans: ${hits.map((x) => `${x.id} ${x.title}`).join('; ')}`)
+    p = hits[0]
+  }
+  if (!p) throw bad(`There's no plan ${q}. Plans: ${plans.map((x) => `${x.id} ${x.title}`).join('; ') || 'none'}`)
+  const out = [`# ${p.id} ${p.title}`, `status ${p.status ?? 'active'}${p.health ? `, health ${p.health}` : ''}${p.checkEveryDays ? `, checked every ${p.checkEveryDays} days` : ''}`]
+  const last = (p.checkLog ?? []).filter((c) => c?.date).map((c) => c.date).sort().pop()
+  if (last) out.push(`last check ${last}`)
+  if (p.intent) out.push(`intent: ${p.intent}`)
+  if (p.vision) out.push(`vision: ${p.vision}`)
+  const goals = new Set([...(p.psgs ?? []), ...(p.sigs ?? [])].map((g) => String(g.no)))
+  out.push('', 'Goals (PSG) and their milestones (SIG):')
+  if (!(p.psgs ?? []).length) out.push('(none)')
+  for (const g of [...(p.psgs ?? [])].sort((a, b) => (a.priority ?? 9) - (b.priority ?? 9))) {
+    out.push(`- ${g.no} ${g.name ?? ''}${[g.status ? ` (${g.status}` : '', g.timeBound ? `, by ${g.timeBound}` : '', g.priority ? `, P${g.priority}` : ''].join('')}${g.status ? ')' : ''}`)
+    if (g.indicators) out.push(`    done when: ${g.indicators}`)
+    for (const sg of (p.sigs ?? []).filter((x) => x.psg === g.no).sort((a, b) => (a.priority ?? 9) - (b.priority ?? 9))) {
+      const bits = [sg.status, sg.pct != null ? `${sg.pct}%` : '', sg.timeBound ? `by ${sg.timeBound}` : '', sg.priority ? `P${sg.priority}` : '', sg.deps?.length ? `needs ${sg.deps.join(', ')}` : ''].filter(Boolean)
+      out.push(`  - ${sg.no} ${sg.name ?? ''}${bits.length ? ` (${bits.join(', ')})` : ''}`)
+      if (sg.criteria) out.push(`      criteria: ${sg.criteria}`)
+    }
+  }
+  const loose = (p.sigs ?? []).filter((x) => !(p.psgs ?? []).some((g) => g.no === x.psg))
+  for (const sg of loose) out.push(`- ${sg.no} ${sg.name ?? ''} (no PSG)`)
+  if ((p.events ?? []).length) out.push('', 'Events:', ...[...p.events].sort((a, b) => String(a.date).localeCompare(String(b.date))).map((e) => `- ${e.date ?? '?'} ${e.sym ?? ''} ${e.event ?? ''}`.replace(/\s+/g, ' ')))
+  const linked = (state.todos ?? []).filter((t) => (t.links ?? []).some((l) => l === p.id || goals.has(String(l))))
+  if (linked.length) out.push('', `Tasks linked to it (${linked.filter((t) => !t.done).length} open):`, ...linked.filter((t) => !t.done).slice(0, 40).map((t) => todoLine(state, t)))
+  const dls = (state.deadlines ?? []).filter((d) => !d.done && (goals.has(String(d.source)) || d.source === p.id))
+  if (dls.length) out.push('', 'Deadlines for its goals:', ...dls.map(deadlineLine))
+  const ref = p.uid ? `core.Plan/~${p.uid}` : null
+  const serving = ref ? (state.relations ?? []).filter((l) => l.o === ref && l.s !== ref) : []
+  if (serving.length) {
+    out.push('', 'Serving it (records linked to this plan):')
+    for (const l of serving) {
+      const rec = (state.entities ?? []).find((e) => `${e.type}/${e.id}` === l.s)
+      out.push(`- ${name(l.s) || l.s}${rec?.title ? ` ${rec.title}` : ''} (${l.p}${rec?.due ? `, target ${rec.due}` : ''})`)
+    }
+  }
+  out.push('', `Goals are linked by name: a task's links (add_task) or a deadline's source. An extension record serves the plan with change_extension_data { op: 'link', from: '<its ref>', link: 'serves', to: 'core.Plan/${p.id}' }.`)
+  return out.join('\n')
+}

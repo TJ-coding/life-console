@@ -1,8 +1,10 @@
 // The research lab's records, all through the data door (lc.data) and lc.files. No DOM: Node tests drive it.
 //
 //   lab.Project     a research project                  ─ serves ─▶ core.Plan (optional, a Strategy plan)
-//   lab.Question    a research question (kind of Goal)  ─ partOf ─▶ lab.Project
-//   lab.Experiment  plans and tracks one test           ─ partOf ─▶ lab.Question
+//   lab.Question    a research question (kind of Goal)  ─ partOf ─▶ lab.Project, or a lab.Question (a sub-question,
+//                                                                   RQ1.1: one level deep)
+//   lab.Experiment  plans and tracks one test           ─ partOf ─▶ lab.Question (either level)
+//                                                       ─ serves ─▶ lab.Question (more questions it also answers)
 //   lab.Evidence    a figure / table / data file        ─ partOf ─▶ lab.Experiment
 //                                                       ─ supports ▶ lab.Question (it answers it)
 //   core.Todo       a next step                         ─ serves ─▶ lab.Experiment
@@ -21,7 +23,9 @@ export const TYPES = [
 ]
 export const STAGES = { idea: 'Idea', active: 'Active', paused: 'Paused', done: 'Done' }
 export const Q_STATUS = { open: 'Open', testing: 'Being tested', answered: 'Answered', dropped: 'Dropped' }
-export const X_STATUS = { idea: 'Idea', planned: 'Planned', running: 'Running', analysing: 'Analysing', done: 'Done', abandoned: 'Abandoned' }
+export const X_STATUS = { idea: 'Idea', planned: 'Planned', running: 'Running', waiting: 'Waiting', analysing: 'Analysing', done: 'Done', abandoned: 'Abandoned' }
+/** Running or waiting on something (a job, data, a person): work in flight. */
+export const isActive = (x) => x.status === 'running' || x.status === 'waiting' || x.status === 'analysing'
 export const OUTCOMES = { '': 'No result yet', supports: 'Supports the hypothesis', refutes: 'Refutes it', inconclusive: 'Inconclusive' }
 const CLOSED = new Set(['done', 'abandoned'])
 export const isOpen = (x) => !CLOSED.has(x.status)
@@ -42,8 +46,21 @@ export function makeModel(lc) {
     // by order only, so a project's number (RP-01) never changes: the MCP brief numbers them the same way
     projects: () => d.list(T.project).sort(byOrder),
     get: (ref) => (ref ? d.get(ref) : null),
+    /** A project's research questions (top level: RQ1, RQ2…). */
     questions: (projectRef) => childrenOf(T.question, projectRef),
+    /** A question's sub-questions (RQ1.1, RQ1.2…). */
+    subQuestions: (questionRef) => childrenOf(T.question, questionRef),
+    /** Every question of a project, each followed by its sub-questions. */
+    allQuestions: (projectRef) => m.questions(projectRef).flatMap((q) => [q, ...m.subQuestions(q.ref)]),
+    /** Is this question a sub-question (partOf another question)? */
+    isSub: (q) => String(parentRef(q) ?? '').startsWith(`${T.question}/`),
+    /** The project a question (or sub-question) belongs to. */
+    projectOf: (q) => { const p = parentRef(q); return p?.startsWith(`${T.question}/`) ? parentRef(d.get(p)) : p },
     experiments: (questionRef) => childrenOf(T.experiment, questionRef),
+    /** Experiments that sit under another question but also answer this one (Experiment serves Question). */
+    alsoExperiments: (questionRef) => d.list(T.experiment, { linkedTo: questionRef }).filter((x) => parentRef(x) !== questionRef && d.links(x.ref).some((l) => l.s === x.ref && l.p === 'serves' && l.o === questionRef)).sort(byOrder),
+    /** The other questions an experiment also answers. */
+    alsoFor: (x) => d.links(x.ref).filter((l) => l.s === x.ref && l.p === 'serves' && l.o.startsWith(`${T.question}/`)).map((l) => l.o),
     evidence: (experimentRef) => childrenOf(T.evidence, experimentRef),
     /** Evidence linked as answering a question (from any experiment). */
     supporting: (questionRef) => d.list(T.evidence).filter((e) => d.links(e.ref).some((l) => l.s === e.ref && l.p === 'supports' && l.o === questionRef)),
@@ -51,12 +68,12 @@ export function makeModel(lc) {
     parentRef,
     /** Every experiment in a project, with its question. */
     projectExperiments(projectRef) {
-      return m.questions(projectRef).flatMap((q) => m.experiments(q.ref).map((x) => ({ x, q })))
+      return m.allQuestions(projectRef).flatMap((q) => m.experiments(q.ref).map((x) => ({ x, q })))
     },
     /** Open experiments everywhere, soonest due first (undated last), with their question and project. */
     openExperiments() {
       const out = []
-      for (const p of m.projects()) for (const q of m.questions(p.ref)) for (const x of m.experiments(q.ref)) if (isOpen(x)) out.push({ x, q, p })
+      for (const p of m.projects()) for (const q of m.allQuestions(p.ref)) for (const x of m.experiments(q.ref)) if (isOpen(x)) out.push({ x, q, p })
       return out.sort((a, b) => (a.x.due || '9999').localeCompare(b.x.due || '9999') || byOrder(a.x, b.x))
     },
     /** The Strategy plan a project serves (its ref), if any. */
@@ -68,10 +85,19 @@ export function makeModel(lc) {
     addProject(title) {
       return d.create(T.project, { title: String(title).trim() || 'Untitled project', stage: 'active', order: nextOrder(d.list(T.project)) })
     },
-    addQuestion(projectRef, title) {
-      const q = d.create(T.question, { title: String(title).trim() || 'Untitled question', status: 'open', order: nextOrder(m.questions(projectRef)) })
-      d.relate(q.ref, 'partOf', projectRef)
+    /** A question under a project, or a sub-question under a question (one level: not under a sub-question). */
+    addQuestion(parentRef, title) {
+      const parent = d.get(parentRef)
+      if (parent?.type === T.question && m.isSub(parent)) throw new Error('Sub-questions go one level deep: add it under the main question')
+      const q = d.create(T.question, { title: String(title).trim() || 'Untitled question', status: 'open', order: nextOrder(childrenOf(T.question, parentRef)) })
+      d.relate(q.ref, 'partOf', parentRef)
       return q
+    },
+    /** Mark that an experiment also answers another question (or stop). */
+    toggleAlso(x, questionRef) {
+      if (!questionRef || questionRef === parentRef(x)) return
+      if (m.alsoFor(x).includes(questionRef)) d.unrelate(x.ref, 'serves', questionRef)
+      else d.relate(x.ref, 'serves', questionRef)
     },
     addExperiment(questionRef, title) {
       // just a name: everything else is added when the person gets to it
@@ -93,17 +119,21 @@ export function makeModel(lc) {
       if (from === toRef) return
       if (from) d.unrelate(r.ref, 'partOf', from)
       d.relate(r.ref, 'partOf', toRef)
+      if (r.type === T.experiment && m.alsoFor(r).includes(toRef)) d.unrelate(r.ref, 'serves', toRef) // its home now
     },
     setPlan(p, planRef) {
       const old = m.planOf(p)
       if (old) d.unrelate(p.ref, 'serves', old)
       if (planRef) d.relate(p.ref, 'serves', planRef)
     },
-    addLog(x, text) {
+    /** A log entry, now or (at: an ISO time) backdated; the log stays newest first. */
+    addLog(x, text, at = null) {
       const t = String(text ?? '').trim()
       if (!t) return x
-      const entry = { id: Math.random().toString(36).slice(2, 10), at: new Date().toISOString(), text: t.slice(0, 2000) }
-      return m.update(x, { log: [entry, ...(x.log ?? [])].slice(0, 300) })
+      const entry = { id: Math.random().toString(36).slice(2, 10), at: at ? new Date(at).toISOString() : new Date().toISOString(), text: t.slice(0, 2000) }
+      const log = [entry, ...(x.log ?? [])]
+      if (at) log.sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
+      return m.update(x, { log: log.slice(0, 300) })
     },
     removeLog(x, id) { return m.update(x, { log: (x.log ?? []).filter((e) => e.id !== id) }) },
     /** A next step on the planner: a todo that serves the experiment. */
@@ -145,7 +175,8 @@ export function makeModel(lc) {
         m.syncDeadline(d.get(x.ref))
       }
       for (const e of d.list(T.evidence)) {
-        const kind = e.rows ? 'table' : e.fileId ? kindOf(e.mime ?? '', e.name ?? '') : e.kind
+        // a typed table is a table; a file keeps the kind it was given (an agent may call a PDF a doc), else its type's
+        const kind = e.rows ? 'table' : e.fileId && !['figure', 'table', 'data', 'doc'].includes(e.kind) ? kindOf(e.mime ?? '', e.name ?? '') : e.kind
         if (kind && e.kind !== kind) d.update(e.ref, { kind })
       }
     },
@@ -153,8 +184,11 @@ export function makeModel(lc) {
     /** Upload a file as evidence for an experiment. */
     async addEvidence(x, file) {
       const meta = await lc.files.upload(file)
+      // the same file uploaded again (an idempotent retry) comes back with its id: keep one record
+      const had = m.evidence(x.ref).find((e) => e.fileId === meta.id)
+      if (had) return had
       const base = String(meta.name).replace(/\.[^.]+$/, '')
-      const ev = d.create(T.evidence, { title: base, fileId: meta.id, name: meta.name, mime: meta.type, size: meta.size, kind: kindOf(meta.type, meta.name), label: slug(base) })
+      const ev = d.create(T.evidence, { title: base, fileId: meta.id, name: meta.name, mime: meta.type, size: meta.size, ...(meta.sha256 ? { sha256: meta.sha256 } : {}), kind: kindOf(meta.type, meta.name), label: slug(base) })
       d.relate(ev.ref, 'partOf', x.ref)
       return ev
     },
@@ -180,7 +214,10 @@ export function makeModel(lc) {
     /** Delete with everything under it: experiments' evidence files and deadlines go too; todos stay on the planner. */
     async remove(r) {
       if (r.type === T.project) for (const q of m.questions(r.ref)) await m.remove(q)
-      if (r.type === T.question) for (const x of m.experiments(r.ref)) await m.remove(x)
+      if (r.type === T.question) {
+        for (const sub of m.subQuestions(r.ref)) await m.remove(sub)
+        for (const x of m.experiments(r.ref)) await m.remove(x)
+      }
       if (r.type === T.experiment) {
         for (const ev of m.evidence(r.ref)) await m.removeEvidence(ev)
         if (r.deadlineRef) { try { d.delete(r.deadlineRef) } catch { /* not ours */ } }
@@ -200,15 +237,24 @@ export function cleanRows(rows) {
   return r.map((row) => [...row, ...Array(w - row.length).fill('')])
 }
 
-/** A question's state for its glance: answered with evidence, answered without (needs some), or its status. */
+/**
+ * A question's state for its glance: answered with evidence, answered without (needs some), or its status.
+ * A question's status is always set by hand, sub-questions or not: the glance counts its sub-questions so the person
+ * can see where they stand, and openSubs flags one marked answered while a sub-question is still open or testing.
+ */
 export function questionGlance(m, q) {
   const xs = m.experiments(q.ref)
   const ev = m.supporting(q.ref)
+  const subs = m.subQuestions(q.ref)
+  const subsDone = subs.filter((s) => s.status === 'answered' || s.status === 'dropped').length
   return {
     experiments: xs.length,
-    running: xs.filter((x) => x.status === 'running' || x.status === 'analysing').length,
+    running: xs.filter(isActive).length,
     done: xs.filter((x) => x.status === 'done').length,
     evidence: ev.length,
     needsEvidence: q.status === 'answered' && ev.length === 0,
+    subs: subs.length,
+    subsAnswered: subs.filter((s) => s.status === 'answered').length,
+    openSubs: q.status === 'answered' && subsDone < subs.length,
   }
 }

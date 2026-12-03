@@ -314,4 +314,26 @@ export const extFiles = pgTable('ext_files', {
   sha256: text('sha256').notNull(),
   data: bytea('data').notNull(),
   createdAt: created(),
-}, (t) => [index('ext_files_user_plugin_idx').on(t.userId, t.plugin)])
+  // optional idempotency key: an upload that repeats one returns the file already saved (a retry after a reset)
+  idemKey: text('idem_key'),
+  // a smaller copy the server made of another file (variant 'thumb'): hidden from lists, deleted with the original
+  variantOf: text('variant_of'),
+  variant: text('variant'),
+}, (t) => [
+  index('ext_files_user_plugin_idx').on(t.userId, t.plugin),
+  uniqueIndex('ext_files_idem_key').on(t.userId, t.plugin, t.idemKey).where(sql`idem_key is not null`),
+  index('ext_files_variant_of_idx').on(t.variantOf),
+])
+
+// One-time upload links (server/files.mjs createTicket): an agent's tool call names a local file, the server
+// answers with a link, and the agent's own shell sends the bytes there (curl -T), so they never pass through the
+// agent's context. The link is the secret (32 random bytes); it works until expires_at, for one account and one
+// extension, and repeating it is safe (its key makes the upload idempotent). spec: name, type, sha256, what to record.
+export const uploadTickets = pgTable('upload_tickets', {
+  id: text('id').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  plugin: text('plugin').notNull(),
+  spec: jsonb('spec').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  createdAt: created(),
+}, (t) => [index('upload_tickets_user_idx').on(t.userId)])
