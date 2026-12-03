@@ -88,8 +88,11 @@ const fieldsOf = (f) => {
  * it). A link whose far end was deleted (broken) is unlinked by that record's old ref, id or #id, or all of a
  * record's broken links at once: { op: 'clear_broken', ref }.
  */
-export function changeData(state, { pkg, changes, resolve = (r) => r, created = [], known = null, reads = new Set(), describe = (r) => r, alias = {} }, now = new Date().toISOString()) {
+export function changeData(state, { pkg, changes, resolve = (r) => r, created = [], known = null, reads = new Set(), describe = (r) => r, alias = {}, links = [] }, now = new Date().toISOString()) {
   const ns = nsOfPkg(pkg)
+  // the standard links, and those installed extensions declare ('paper.answers'); this extension's own by short name
+  const linkOf = (p) => (LINKS[p] || links.includes(p) ? p : links.includes(`${ns}.${p}`) ? `${ns}.${p}` : p)
+  const isLink = (p) => !!LINKS[p] || links.includes(p)
   if (!Array.isArray(changes) || !changes.length) throw bad('changes must be a non-empty list')
   if (changes.length > MAX_CHANGES) throw bad(`at most ${MAX_CHANGES} changes at once`)
   const work = clone(state.entities ?? [])
@@ -152,7 +155,8 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
     const raw = String((a ? c.to : c.from) ?? '').trim().replace(/^[a-z0-9-]+(?:\/[a-z0-9-]+)?:(?=#|[a-z0-9-]+\.)/, '')
     return raw ? { live: a ?? b, token: raw } : null
   }
-  for (const c of changes) {
+  for (const c0 of changes) {
+    const c = c0 && typeof c0.link === 'string' ? { ...c0, link: linkOf(c0.link.trim()) } : c0
     const op = c?.op
     if (op === 'create') {
       const type = String(c.type ?? '').includes('.') ? String(c.type) : `${ns}.${c.type ?? ''}`
@@ -225,7 +229,7 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
       const before = relations.length
       for (let i = relations.length - 1; i >= 0; i--) if (relations[i].broken && survivorOf(relations[i]) === ref) relations.splice(i, 1)
       lines.push(before > relations.length ? `Removed ${before - relations.length} link${before - relations.length === 1 ? '' : 's'} to deleted records from ${c.ref}` : `${c.ref} has no links to deleted records`)
-    } else if (op === 'unlink' && LINKS[c.link] && deadEnd(c)) {
+    } else if (op === 'unlink' && isLink(c.link) && deadEnd(c)) {
       // one end was deleted: the link is broken, and that end is given by its old ref, id or #id
       const { live, token } = deadEnd(c)
       const before = relations.length
@@ -237,7 +241,7 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
       }
       lines.push(relations.length < before ? `Unlinked the broken link ${c.from} ${c.link} ${c.to}` : `No broken link ${c.from} ${c.link} ${c.to}`)
     } else if (op === 'link' || op === 'unlink') {
-      if (!LINKS[c.link]) throw bad(`link must be one of ${Object.keys(LINKS).join(', ')}, got ${c.link}`)
+      if (!isLink(c.link)) throw bad(`link must be one of ${[...Object.keys(LINKS), ...links].join(', ')}, got ${c.link}`)
       const a = end(c.from), b = end(c.to)
       if (!a.own && !b.own) throw bad(`One end of a link must be one of ${pkg}'s records`)
       const same = (l) => l.s === a.ref && l.p === c.link && l.o === b.ref

@@ -36,6 +36,22 @@
 //             them by a field ('main 2 / 6 · appendix 0': max is the root's field holding the first value's budget).
 //   show      (a level) fields shown on their own lines under each of its records in the tree (a paper's aim, gap)
 //   open      the type whose open records the brief lists first (default: the deepest level with a status)
+//   sides     records that hang straight under a root beside the next level, each kind with its own prefix,
+//             numbered per root: a paper's gaps G1, G2 and questions Q1, Q2 beside its sections. Each: type, prefix,
+//             title, status, closed, fields, show, tag (a field shown in brackets: [primary]), extra, watch. They
+//             take labels, #ids, flags and links like the levels' records, and are drawn first under their root.
+//   flags, more: with / without may be a list of conditions (with: all hold; without: none does); a condition's
+//             via (a link) adds one step on the far side: dir 'out', n ─via→ x ─link→ far (a main claim that serves
+//             a contribution that answers a question); dir 'in', far ─via→ x ─link→ n (the main claims behind the
+//             contributions that answer a question); from '*' is any record. rootHas { type, where }: only when the
+//             root has such a record under it (no "answers no question" before the paper has questions).
+//             inOrder { type, link, dir, via, from, where }: on a root, its `type` records (sides, by order) must
+//             reach their far records in the same order as the tree (questions answered in the order asked).
+//   head, more: { title, field } prints the root's field ('Problem: …'); { title, type, list: true, links } lists
+//             each of the root's records of `type` on its own line with its tag, status, its links ([{ name, link,
+//             dir, via, from }], far records by label and status) and its warnings (⚠) or ✔; { title, type, within,
+//             unused: { link, from } } lists the records of `type` under what the root links to by `within` (out)
+//             that no `from` record of this root links to (the lab questions the paper doesn't use).
 //
 // Labels follow the order, so they change when items are reordered, moved or deleted. Every record also has a short
 // id ('#k3f9', the shortest unique start of its id, at least 4 characters) that never changes. resolve takes either;
@@ -53,7 +69,7 @@ import { localDate } from './schedule.mjs'
 import { isForeignType, nsOfType, changedSince, pinnedEnd } from '../src/sdk/xlinks.js'
 
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 })
-const MAX_CONFIG = 8000
+const MAX_CONFIG = 12000
 const byOrder = (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.createdAt).localeCompare(String(b.createdAt))
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
 const pad = (n) => String(n).padStart(2, '0')
@@ -71,7 +87,14 @@ const RESULT_KEYS = ['type', 'caption', 'kind', 'rows', 'file', 'answers', 'labe
 export function cleanBrief(b) {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return null
   const fields = (f) => Object.fromEntries(pairs(f).filter(([k, v]) => isStr(k) && isStr(v)).slice(0, 30))
-  const levels = (Array.isArray(b.levels) ? b.levels : []).slice(0, 5).filter((l) => isStr(l?.type)).map((l) => ({
+  // { field: value | [values] }: '' is a value here (an empty field)
+  const match = (w, empty = true) => Object.fromEntries(Object.entries(w && typeof w === 'object' && !Array.isArray(w) ? w : {}).filter(([k]) => isStr(k)).slice(0, 6)
+    .map(([k, v]) => [k, (Array.isArray(v) ? v : [v]).filter((x) => typeof x === 'string' && x.length <= 60 && (empty || x)).slice(0, 10)]).filter(([, v]) => v.length)
+    .map(([k, v]) => [k, v.length === 1 ? v[0] : v]))
+  const linkCond = (c) => (isStr(c?.link) && isStr(c?.from) ? {
+    link: c.link, from: c.from, ...(c.dir === 'out' ? { dir: 'out' } : {}), ...(isStr(c.via) ? { via: c.via } : {}), ...(Object.keys(match(c.where)).length ? { where: match(c.where) } : {}), ...(isStr(c.late) ? { late: c.late } : {}),
+  } : null)
+  const level = (l) => ({
     type: l.type, prefix: isStr(l.prefix) ? l.prefix.slice(0, 6) : '#',
     ...(isStr(l.title) ? { title: l.title } : {}), ...(isStr(l.status) ? { status: l.status } : {}),
     ...(Array.isArray(l.closed) ? { closed: l.closed.filter(isStr).slice(0, 10) } : {}),
@@ -83,35 +106,38 @@ export function cleanBrief(b) {
     ...(Array.isArray(l.watch) ? { watch: l.watch.filter(isStr).slice(0, 20) } : {}),
     ...(Array.isArray(l.show) ? { show: l.show.filter(isStr).slice(0, 6) } : {}),
     ...(isStr(l.goal) ? { goal: l.goal } : {}), ...(isStr(l.dueName) ? { dueName: l.dueName } : {}),
-    ...(Array.isArray(l.head) ? { head: l.head.filter((h) => isStr(h?.title) && isStr(h?.type)).slice(0, 6).map((h) => ({
-      title: h.title, type: h.type, ...(isStr(h.by) ? { by: h.by, values: (Array.isArray(h.values) ? h.values : []).filter(isStr).slice(0, 6) } : {}),
+    ...(Array.isArray(l.head) ? { head: l.head.filter((h) => isStr(h?.title) && (isStr(h?.type) || isStr(h?.field))).slice(0, 8).map((h) => ({
+      title: h.title, ...(isStr(h.type) ? { type: h.type } : {}), ...(isStr(h.by) ? { by: h.by, values: (Array.isArray(h.values) ? h.values : []).filter(isStr).slice(0, 6) } : {}),
       ...(isStr(h.max) ? { max: h.max } : {}), ...(h.where && typeof h.where === 'object' ? { where: Object.fromEntries(Object.entries(h.where).filter(([k]) => isStr(k)).slice(0, 4).map(([k, v]) => [k, (Array.isArray(v) ? v : [v]).filter((x) => typeof x === 'string' && x.length <= 60).slice(0, 10)])) } : {}),
-    })) } : {}),
-  }))
+      ...(isStr(h.field) ? { field: h.field } : {}), ...(h.list === true ? { list: true } : {}),
+      ...(Array.isArray(h.links) ? { links: h.links.map((c) => (isStr(c?.name) ? { name: c.name, ...linkCond(c) } : null)).filter((c) => c?.link).slice(0, 4) } : {}),
+      ...(isStr(h.within) && linkCond({ ...h.unused, from: h.unused?.from }) ? { within: h.within, unused: linkCond(h.unused) } : {}),
+    })).filter((h) => h.field || h.type) } : {}),
+    ...(isStr(l.tag) ? { tag: l.tag } : {}),
+  })
+  const levels = (Array.isArray(b.levels) ? b.levels : []).slice(0, 5).filter((l) => isStr(l?.type)).map(level)
   if (!levels.length) return null
+  const sides = (Array.isArray(b.sides) ? b.sides : []).slice(0, 4).filter((l) => isStr(l?.type) && isStr(l?.prefix) && !levels.some((x) => x.type === l.type)).map((l) => { const x = level(l); delete x.head; delete x.nest; delete x.also; return x })
   delete levels[0].nest // the root level is never nested
   delete levels[0].also
   const r = b.results && typeof b.results === 'object' && isStr(b.results.type) ? b.results : null
   const results = r ? Object.fromEntries(RESULT_KEYS.filter((k) => isStr(r[k])).map((k) => [k, r[k]]).concat([['number', (Array.isArray(r.number) ? r.number : []).filter(isStr).slice(0, 5)]], Array.isArray(r.extra) ? [['extra', r.extra.filter(isStr).slice(0, 30)]] : [], Array.isArray(r.watch) ? [['watch', r.watch.filter(isStr).slice(0, 20)]] : [])) : null
-  // { field: value | [values] }: '' is a value here (an empty field)
-  const match = (w, empty = true) => Object.fromEntries(Object.entries(w && typeof w === 'object' && !Array.isArray(w) ? w : {}).filter(([k]) => isStr(k)).slice(0, 6)
-    .map(([k, v]) => [k, (Array.isArray(v) ? v : [v]).filter((x) => typeof x === 'string' && x.length <= 60 && (empty || x)).slice(0, 10)]).filter(([, v]) => v.length)
-    .map(([k, v]) => [k, v.length === 1 ? v[0] : v]))
-  const linkCond = (c) => (isStr(c?.link) && isStr(c?.from) ? {
-    link: c.link, from: c.from, ...(c.dir === 'out' ? { dir: 'out' } : {}), ...(Object.keys(match(c.where)).length ? { where: match(c.where) } : {}), ...(isStr(c.late) ? { late: c.late } : {}),
-  } : null)
-  const flags = (Array.isArray(b.flags) ? b.flags : []).slice(0, 20).filter((f) => isStr(f?.type) && typeof f?.say === 'string' && f.say.trim()).map((f) => ({
+  const conds = (c) => (Array.isArray(c) ? c.map(linkCond).filter(Boolean).slice(0, 3) : linkCond(c) ? [linkCond(c)] : [])
+  const one = (a) => (a.length === 1 ? a[0] : a)
+  const flags = (Array.isArray(b.flags) ? b.flags : []).slice(0, 30).filter((f) => isStr(f?.type) && typeof f?.say === 'string' && f.say.trim()).map((f) => ({
     type: f.type, say: f.say.slice(0, 160), when: match(f.when),
     ...(Object.keys(match(f.unless)).length ? { unless: match(f.unless) } : {}),
-    ...(linkCond(f.with) ? { with: linkCond(f.with) } : {}),
-    ...(linkCond(f.without) ? { without: linkCond(f.without) } : {}),
+    ...(conds(f.with).length ? { with: one(conds(f.with)) } : {}),
+    ...(conds(f.without).length ? { without: one(conds(f.without)) } : {}),
+    ...(isStr(f.rootHas?.type) ? { rootHas: { type: f.rootHas.type, ...(Object.keys(match(f.rootHas.where)).length ? { where: match(f.rootHas.where) } : {}) } } : {}),
+    ...(isStr(f.inOrder?.type) && linkCond(f.inOrder) ? { inOrder: { type: f.inOrder.type, ...linkCond(f.inOrder) } } : {}),
     ...(isStr(f.noKid?.type) ? { noKid: { type: f.noKid.type, ...(Object.keys(match(f.noKid.where)).length ? { where: match(f.noKid.where) } : {}) } } : {}),
     ...(isStr(f.count?.type) && isStr(f.count?.max) ? { count: { type: f.count.type, max: f.count.max, ...(Object.keys(match(f.count.where)).length ? { where: match(f.count.where) } : {}) } } : {}),
     ...(f.openKids === true ? { openKids: true } : {}),
     ...(isStr(f.ask?.kidsWith) && typeof f.ask?.say === 'string' && f.ask.say.trim() ? { ask: { kidsWith: f.ask.kidsWith, say: f.ask.say.slice(0, 160) } } : {}),
   }))
   const open = isStr(b.open) && levels.some((l) => l.type === b.open) ? { open: b.open } : {}
-  const out = { ...(isStr(b.title) ? { title: b.title } : {}), levels, ...(results ? { results } : {}), flags, ...open, ...(b.strict === true ? { strict: true } : {}) }
+  const out = { ...(isStr(b.title) ? { title: b.title } : {}), levels, ...(sides.length ? { sides } : {}), ...(results ? { results } : {}), flags, ...open, ...(b.strict === true ? { strict: true } : {}) }
   return JSON.stringify(out).length <= MAX_CONFIG ? out : null
 }
 
@@ -143,9 +169,17 @@ export function treeOf(state, cfg) {
     const sub = level > 0 && depth < (lv.nest ?? 0)
       ? ents.filter((x) => x.type === lv.type && parentOf.get(refOf(x)) === node.ref).sort(byOrder).map((x, k) => make(x, level, [...p.slice(0, -1), `${p[p.length - 1]}${letter(k)}`], k, top, node.ref, depth + 1))
       : []
-    node.kids = [...sub, ...walk(level + 1, node.ref, p, top)]
+    node.kids = [...sub, ...(level === 0 ? sidesOf(node) : []), ...walk(level + 1, node.ref, p, top)]
     return node
   }
+  /** A root's side records (a paper's gaps G1, questions Q1), numbered per root and kind. */
+  const sidesOf = (root) => (cfg.sides ?? []).flatMap((lv) => ents.filter((x) => x.type === lv.type && parentOf.get(refOf(x)) === root.ref).sort(byOrder).map((r, i) => {
+    const label = `${lv.prefix}${i + 1}`
+    const node = { r, ref: refOf(r), level: -1, side: true, lv, label, root, parent: root.ref, depth: 0, kids: [], full: `${root.label} ${label}` }
+    nodes.set(node.ref, node)
+    register(label, node.full, node.ref)
+    return node
+  }))
   const walk = (level, parentRef, path, root) => {
     const lv = cfg.levels[level]
     if (!lv) return []
@@ -249,7 +283,7 @@ export function resolve(state, cfg, ref, { seen = null } = {}) {
 export function knownFields(cfg) {
   if (!cfg?.strict) return null
   const out = new Map()
-  for (const l of cfg.levels ?? []) out.set(l.type, new Set(['title', 'order', l.status, l.due, l.log, ...pairs(l.fields).map(([k]) => k), ...(l.extra ?? [])].filter(Boolean)))
+  for (const l of [...(cfg.levels ?? []), ...(cfg.sides ?? [])]) out.set(l.type, new Set(['title', 'order', l.status, l.due, l.log, ...pairs(l.fields).map(([k]) => k), ...(l.extra ?? [])].filter(Boolean)))
   const rc = cfg.results
   if (rc?.type) out.set(rc.type, new Set(['title', 'order', ...RESULT_KEYS.filter((k) => k !== 'type' && k !== 'answers' && isStr(rc[k])).map((k) => rc[k]), ...(rc.extra ?? [])]))
   return out
@@ -312,6 +346,8 @@ export function crossLinks(state, { pkg, others = [] }) {
     return { l, far, dir, mine, stale, broken, text: `${l.p} ${dir} ${what}${note}${stale.length ? ` [stale: ${stale.join(', ')} changed since it was linked]` : ''}${mine ? '' : ` (linked by ${others.find((o) => o.pkg === l.by)?.title ?? l.by})`}` }
   })
   links.describe = name
+  /** 'RQ2 "Richer DMD"' for another extension's record (its label without the root). */
+  links.label = (ref) => { const o = extOf(typeOf(ref)); const t = treeFor(o); const l = t ? labelOf(state, o.cfg, ref, t).replace(/^\S+-\d+ /, '') : ''; const r = ents.get(ref); return `${l || t?.short.get(ref) || ref}${r ? ` "${clip(r.title ?? r.name ?? '', 50)}"` : ''}` }
   return links
 }
 
@@ -372,6 +408,7 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
   // warnings, and what to ask the person
   const warn = []
   const warned = new Set()
+  const says = new Map() // ref → the warnings' wording (the head's story lines show them)
   const confirm = []
   const under = (n) => [...n.kids, ...(t.also.get(n.ref) ?? [])].flatMap((k) => [k, ...under(k)])
   const ents = new Map((state.entities ?? []).map((e) => [`${e.type}/${e.id}`, e]))
@@ -390,9 +427,22 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
       if (f.unless && Object.entries(f.unless).some(([k, v]) => fits(n.r[k], v))) continue
       const root = n.root ?? n
       const rootDue = dueOfNode(state, root)
-      const found = f.with ? farMatches(f.with, n, t.rels, get, (r) => parentOf.get(r), rootDue) : []
-      if (f.with && !found.length) continue
-      if (f.without && farMatches(f.without, n, t.rels, get, (r) => parentOf.get(r), rootDue).length) continue
+      const far = (c) => farMatches(c, n, t.rels, get, (r) => parentOf.get(r), rootDue)
+      const withs = f.with ? (Array.isArray(f.with) ? f.with : [f.with]).map(far) : []
+      if (withs.some((x) => !x.length)) continue
+      const found = [...new Set(withs.flat())]
+      if (f.without && (Array.isArray(f.without) ? f.without : [f.without]).some((c) => far(c).length)) continue
+      if (f.rootHas && !below(root.ref).some((e) => e.type === f.rootHas.type && whereOk(e, f.rootHas.where))) continue
+      let order = ''
+      if (f.inOrder) {
+        // each record's first far record in tree order (questions → where their answers are told): must not go back
+        const pos = new Map([...t.nodes.keys()].map((k, i) => [k, i]))
+        const seq = [...t.nodes.values()].filter((k) => k.parent === n.ref && k.r.type === f.inOrder.type)
+          .map((k) => ({ k, at: Math.min(...farMatches(f.inOrder, k, t.rels, get, (r) => parentOf.get(r), rootDue).map((x) => pos.get(x) ?? Infinity)) })).filter((x) => x.at < Infinity)
+        const back = seq.findIndex((x, i) => i > 0 && x.at < seq[i - 1].at)
+        if (back < 0) continue
+        order = ` (${seq[back].k.label} comes before ${seq[back - 1].k.label})`
+      }
       if (f.noKid && kidsOf(n.ref).some((e) => e.type === f.noKid.type && whereOk(e, f.noKid.where))) continue
       let over = ''
       if (f.count) {
@@ -409,7 +459,8 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
       }
       const which = found.length ? `: ${found.slice(0, 4).map((r) => xl.describe(r)).join('; ')}${found.length > 4 ? ` and ${found.length - 4} more` : ''}` : ''
       warned.add(n.ref)
-      warn.push(`- ${n.full} ${t.short.get(n.ref)} ${clip(n.r.title, 90)}: ${f.say}${over}${which}`)
+      says.set(n.ref, [...(says.get(n.ref) ?? []), f.say])
+      warn.push(`- ${n.full} ${t.short.get(n.ref)} ${clip(n.r.title, 90)}: ${f.say}${over}${order}${which}`)
     }
   }
   // links this extension made to other extensions' records that are stale or broken
@@ -431,6 +482,31 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
     const below = (ref) => (kids.get(ref) ?? []).flatMap((k) => [k, ...below(k)])
     const under = below(r.ref).map((ref) => ents.find((e) => `${e.type}/${e.id}` === ref)).filter(Boolean)
     for (const h of lv.head ?? []) {
+      if (h.field) { head.push(`  ${h.title}: ${r.r[h.field] ? clip(r.r[h.field], 240) : 'not written yet'}`); continue }
+      if (h.list) {
+        const mine = r.kids.filter((k) => k.r.type === h.type)
+        head.push(`  ${h.title}:${mine.length ? '' : ' none yet'}`)
+        for (const k of mine) {
+          const far = (c) => farMatches(c, k, t.rels, get, (x) => parentOf.get(x), dueOf(r)).map((x) => { const nn = t.nodes.get(x); return nn ? `${nn.label}${status(nn) ? ` ${status(nn)}` : ''}${warned.has(x) ? ' ⚑' : ''}` : xl.label(x) })
+          const links = (h.links ?? []).map((c) => { const x = far(c); return x.length ? `${c.name} ${x.join(', ')}` : '' }).filter(Boolean)
+          const w = says.get(k.ref) ?? []
+          head.push(`    ${k.label} ${t.short.get(k.ref)}${k.lv.tag && k.r[k.lv.tag] ? ` [${k.r[k.lv.tag]}]` : ''} ${clip(k.r.title, 110)}${status(k) ? ` · ${status(k)}` : ''}${links.length ? ` · ${links.join(' · ')}` : ''}  ${w.length ? `⚠ ${w.join('; ')}` : '✔'}`)
+        }
+        continue
+      }
+      if (h.unused) {
+        // what the root draws on (its lab project) that none of its records use (the lab questions not in this paper)
+        const mine = r.kids.filter((k) => k.r.type === h.unused.from)
+        if (!mine.length) continue
+        const homes = t.rels.filter((l) => l.s === r.ref && l.p === h.within && !l.broken).map((l) => l.o)
+        const used = new Set(t.rels.filter((l) => l.p === h.unused.link && mine.some((k) => k.ref === l.s)).map((l) => l.o))
+        // one in use takes its own sub-records and the records it is part of with it (RQ1 used: RQ1a is in too)
+        const up = (ref) => { const out = []; for (let x = parentOf.get(ref), i = 0; x && i < 6; x = parentOf.get(x), i++) out.push(x); return out }
+        const inUse = (ref) => used.has(ref) || up(ref).some((x) => used.has(x)) || below(ref).some((x) => used.has(x))
+        const pool = homes.flatMap((x) => below(x)).filter((ref) => ref.startsWith(`${h.type}/`) && !inUse(ref))
+        head.push(`  ${h.title}: ${pool.map((x) => xl.label(x)).join(' · ') || 'none'}`)
+        continue
+      }
       const rows = under.filter((e) => e.type === h.type && Object.entries(h.where ?? {}).every(([k, v]) => fits(e[k], v)))
       if (h.by) {
         const vals = h.values?.length ? h.values : [...new Set(rows.map((e) => String(e[h.by] ?? '')))]
@@ -457,7 +533,7 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
     if (rs.length) bits.push(rs.map((x) => `${x.what}${x.r[cfg.results.caption] ? ` "${clip(x.r[cfg.results.caption], 50)}"` : ''}`).join(', '))
     if (n.also?.length) bits.push(`also for ${n.also.map((o) => t.nodes.get(o).label).join(', ')}`)
     if (n.level === 0 && pairs(n.lv.fields).some(([k]) => k === 'aim') && n.r.aim && !(n.lv.show ?? []).includes('aim')) bits.push(`aim: ${clip(n.r.aim, 120)}`)
-    lines.push(`${ind}${n.label} ${t.short.get(n.ref)} ${clip(n.r.title, 100)}${bits.filter(Boolean).length ? ` (${bits.filter(Boolean).join('; ')})` : ''}`)
+    lines.push(`${ind}${n.label} ${t.short.get(n.ref)}${n.lv.tag && n.r[n.lv.tag] ? ` [${n.r[n.lv.tag]}]` : ''} ${clip(n.r.title, 100)}${bits.filter(Boolean).length ? ` (${bits.filter(Boolean).join('; ')})` : ''}`)
     for (const k of n.lv.show ?? []) if (n.r[k]) lines.push(`${ind}  ${pairs(n.lv.fields).find(([f]) => f === k)?.[1] ?? k}: ${clip(n.r[k], 200)}`)
     // closed items stay when they found something (context for what to do next); the rest fold away
     for (const x of [...xl(n.ref), ...rs.flatMap((r) => xl(r.ref).map((y) => ({ ...y, text: `${r.what}: ${y.text}` })))].slice(0, 8)) lines.push(`${ind}  ⇄ ${x.text}`)
@@ -502,18 +578,26 @@ const fits = (v, want) => (Array.isArray(want) ? want : [want]).includes(String(
  * get(ref) → record; parentOf(ref) → the ref it is partOf (a field the far record lacks is read from there).
  */
 function farMatches(c, n, rels, get, parentOf, rootDue) {
-  const want = (type) => type === c.from || type.startsWith(`${c.from}.`)
+  const want = (type) => c.from === '*' || type === c.from || type.startsWith(`${c.from}.`)
+  const live = rels.filter((l) => !l.broken)
+  // the far ends of `link` from (or to) these refs; with via, one more step on the far side of the chain
+  let far
+  if (c.dir === 'out') {
+    const from = [n.ref, ...(c.via ? live.filter((l) => l.p === c.via && l.s === n.ref).map((l) => l.o) : [])]
+    far = live.filter((l) => l.p === c.link && from.includes(l.s)).map((l) => l.o)
+  } else {
+    const near = live.filter((l) => l.p === c.link && l.o === n.ref).map((l) => l.s)
+    far = [...near, ...(c.via ? live.filter((l) => l.p === c.via && near.includes(l.o)).map((l) => l.s) : [])]
+  }
   const out = []
-  for (const l of rels) {
-    if (l.p !== c.link || l.broken) continue
-    const far = c.dir === 'out' ? (l.s === n.ref ? l.o : null) : (l.o === n.ref ? l.s : null)
-    if (!far || !want(far.slice(0, far.lastIndexOf('/')))) continue
-    const rec = get(far)
+  for (const ref of new Set(far)) {
+    if (!want(ref.slice(0, ref.lastIndexOf('/')))) continue
+    const rec = get(ref)
     if (!rec) continue
-    const val = (k) => (rec[k] !== undefined && rec[k] !== '' ? rec[k] : get(parentOf(far))?.[k])
+    const val = (k) => (rec[k] !== undefined && rec[k] !== '' ? rec[k] : get(parentOf(ref))?.[k])
     if (c.where && !Object.entries(c.where).every(([k, v]) => fits(val(k), v))) continue
     if (c.late) { const d = String(val(c.late) ?? '').slice(0, 10); if (!rootDue || (d && d <= rootDue)) continue }
-    out.push(far)
+    out.push(ref)
   }
   return out
 }

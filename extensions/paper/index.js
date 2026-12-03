@@ -2,7 +2,7 @@
 // and what still has to be run before the deadline. A Public extension (platform/plugins-sdk.md), incubated here,
 // published as <you>/paper. It reads the Research lab (says.reads, shown at install) and links to its records:
 // the paper holds the argument, the lab the evidence, the strategy plan the dates. It copies nothing.
-import { TYPES } from './model.js'
+import { TYPES, LINKS } from './model.js'
 import { AGENTS, BRIEF } from './agents.js'
 import { mountPage, mountTodayCard, STYLES } from './ui.js'
 
@@ -12,6 +12,7 @@ export default {
   icon: 'article',
   description: 'Build a paper\'s argument on your Research lab results: claims with their evidence, reviewer objections, an exhibit board for figures and tables, the deadline against the experiments still to run, and a LaTeX skeleton.',
   types: TYPES,
+  links: LINKS,
   pages: [{ title: 'Paper', icon: 'article', mount: (el, lc, props) => mountPage(el, lc, props) }],
   slots: { 'today.card': { mount: (el, lc) => mountTodayCard(el, lc) } },
   commands: [{ label: 'Paper: open', icon: 'article', run: (lc) => lc.ui.navigate('/m/paper') }],

@@ -42,9 +42,17 @@ export function skeleton(m, p, { fmt = 'latex', labLabel = () => '', today = '' 
   const comment = (s) => (md ? `<!-- ${s} -->` : `% ${s}`)
   if (md) out.push(`# ${p.title}`, '')
   else out.push(`% ${p.title}: skeleton from Life Console Paper${today ? ` (${today})` : ''}`, '% Figures: copy the lab files into figures/ (the Research lab page downloads each one).', '')
-  if (p.aim) out.push(comment(`Aim: ${p.aim}`))
-  if (p.gap) out.push(comment(`Gap: ${p.gap}`))
-  if (p.aim || p.gap) out.push('')
+  // the story, as notes for writing the introduction: problem, gaps (with what they cite), questions and answers
+  const no = m.numbers(p)
+  const story = [
+    p.problem ? `Problem: ${p.problem}` : '',
+    p.aim ? `Aim: ${p.aim}` : '',
+    p.gap ? `Gap: ${p.gap}` : '',
+    ...m.gaps(p.ref).map((g) => `${no.get(g.ref)} ${g.title}${g.cites ? ` [cites ${g.cites}]` : ''}`),
+    ...m.questions(p.ref).filter((q) => q.status !== 'dropped').map((q) => `${no.get(q.ref)} (${q.role || 'primary'}) ${q.title}${q.answer ? ` → ${q.answer}` : ''}${m.closesOf(q).length ? ` (closes ${m.closesOf(q).map((r) => no.get(r)).join(', ')})` : ''}`),
+  ].filter(Boolean)
+  out.push(...story.map(comment))
+  if (story.length) out.push('')
   const appendix = []
   m.sections(p.ref).forEach((s, si) => {
     const head = md ? `## ${si + 1} ${s.title}` : `\\section{${tex(s.title || S_KIND[s.kind] || 'Section')}}\\label{sec:${slug(s.kind || s.title)}}`

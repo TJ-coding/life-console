@@ -7,11 +7,11 @@ import { createDataDoor } from '../src/sdk/data.js'
 import { vocabOf, readsOfSays } from '../src/sdk/manifest.js'
 import { makeModel as labModel, TYPES as LAB_TYPES } from '../extensions/lab/model.js'
 import { BRIEF as LAB_BRIEF } from '../extensions/lab/agents.js'
-import { makeModel, TYPES } from '../extensions/paper/model.js'
+import { makeModel, TYPES, LINKS } from '../extensions/paper/model.js'
 import { BRIEF, AGENTS } from '../extensions/paper/agents.js'
 import { skeleton } from '../extensions/paper/export.js'
 import manifest from '../extensions/paper/index.js'
-import { cleanBrief, brief, resolveForeign, knownFields } from '../server/mcp-brief.mjs'
+import { cleanBrief, brief, resolveForeign, knownFields, resolve } from '../server/mcp-brief.mjs'
 import { changeData } from '../server/mcp-extdata.mjs'
 
 const DAY = (n) => new Date(Date.parse('2026-12-03T00:00Z') + n * 86400000).toISOString().slice(0, 10)
@@ -21,7 +21,7 @@ const MS = Date.parse('2026-12-03T09:00Z')
 function setup() {
   const state = { todos: [], deadlines: [], timeBlocks: [], entities: [], relations: [], settings: { timezone: 'UTC' },
     plans: [{ id: 'SP-01', planNo: 'SP-01', title: 'PhD year 2', status: 'active', psgs: [{ no: 'ACL', name: 'ACL paper', timeBound: DAY(60) }], sigs: [{ no: 'P-W-ACL', psg: 'ACL', name: 'Write the ACL paper', timeBound: DAY(8), pct: 20 }], events: [] }] }
-  const tax = buildTaxonomy([vocabOf('tj/lab', { types: LAB_TYPES }), vocabOf('tj/paper', { types: TYPES })])
+  const tax = buildTaxonomy([vocabOf('tj/lab', { types: LAB_TYPES }), vocabOf('tj/paper', { types: TYPES, links: LINKS })])
   const door = createDataDoor({ getState: () => state, taxonomy: tax, readsOf: (by) => (by === 'tj/paper' ? readsOfSays(manifest.says) : []) })
   const files = { upload: async () => ({}), remove: async () => {} }
   const lab = labModel({ data: door.as('tj/lab'), files, on: () => () => {} })
@@ -156,7 +156,7 @@ test("paper: the agents' brief runs the checks, with the lab's records live", ()
   ] })
   assert.throws(() => changeData(state, { pkg: 'tj/paper', reads: new Set(['lab']), resolve: res, known: knownFields(cfg), changes: [{ op: 'update', ref: m.allClaims(p.ref)[0].c.ref, fields: { strenght: 'shows' } }] }), /strenght/)
   const b = brief(state, { pkg: 'tj/paper', cfg, others, ms: MS })
-  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d\)\n {2}Contributions: none yet\n {2}Exhibits: main 0 · appendix 0\n\nOpen claims/)
+  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d\)\n {2}Problem: not written yet\n {2}Gaps: none yet\n {2}Questions: none yet\n {2}Contributions: none yet\n {2}Exhibits: main 0 · appendix 0\n\nOpen claims/)
   assert.match(b, /- P-01 C4\.1 #\w+ Dynamics help: wording too strong: "shows" with no CI given/)
   assert.match(b, /- P-01 C4\.1 #\w+ Dynamics help: contradicted, and not addressed[^\n]*: lab EX1c\.1 #\w+ "Against own b0 in JS" \(done; outcome refutes\)/)
   assert.match(b, /- P-01 C4\.2 #\w+ Every row: backed only by results that are inconclusive or refute it: lab EX1b\.1/)
@@ -201,7 +201,7 @@ test('paper: writing date from the plan, the head, CI and pending contradictions
   ])
   m.addExhibit(results.ref, fig.ref, 'main')
   const b = brief(state, { pkg: 'tj/paper', cfg, others, ms: MS })
-  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d, from P-W-ACL\)\n {2}Contributions: C1\.1 backed\n {2}Exhibits: main 1 \/ 6 · appendix 0\n\nOpen claims/)
+  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d, from P-W-ACL\)\n {2}Problem: not written yet\n {2}Gaps: none yet\n {2}Questions: none yet\n {2}Contributions: C1\.1 backed\n {2}Exhibits: main 1 \/ 6 · appendix 0\n\nOpen claims/)
   // a running experiment contradicting is pending, not a firm contradiction; "shows" with a supporting result but no CI
   assert.match(b, /C4\.1 #\w+ Dynamics help: contradicted \(pending\): a run that isn't finished may disagree: lab EX1b\.2 #\w+ "Rerun exps 25-36" \(planned; no due date\)\n/)
   assert.match(b, /⇄ contradicts ← lab EX1b\.2 #\w+ "Rerun exps 25-36" \(planned; no due date\) — note: "may not hold on rows 25-36"/)
@@ -230,4 +230,89 @@ test('paper: writing date from the plan, the head, CI and pending contradictions
   const broken = m.evidenceOf(m.get(c.ref)).find((x) => x.broken)
   m.uncite(m.get(c.ref), broken.ref, broken.p)
   assert.equal(m.evidenceOf(m.get(c.ref)).filter((x) => x.broken).length, 0)
+})
+
+test('paper: the story, top-down: problem, gaps, questions and their answers; checks one link down; planned claims', () => {
+  const { state, m, p, proj, rq1, fig, ex11, lab } = setup()
+  const others = [{ pkg: 'tj/lab', title: 'Research lab', cfg: cleanBrief(LAB_BRIEF) }, { pkg: 'tj/paper', title: 'Paper', cfg: cleanBrief(BRIEF) }]
+  const cfg = cleanBrief(BRIEF)
+  const res = (r) => resolveForeign(state, others, r)?.ref ?? resolve(state, cfg, r)
+  const run = (changes) => changeData(state, { pkg: 'tj/paper', reads: new Set(['lab']), resolve: res, known: knownFields(cfg), changes, links: LINKS.map((l) => l.id) })
+  const sec = (k) => m.sections(p.ref).find((s) => s.kind === k)
+  m.setLab(p, proj.ref)
+  m.update(m.get(p.ref), { problem: 'Diachronic LMs go stale after their cutoff.' })
+  // the frame first: two gaps, three questions, in one call; labels G1, Q1 work at once
+  run([
+    { op: 'create', type: 'Gap', as: 'g1', fields: { title: 'No work forecasts the LM itself beyond the cutoff', kind: 'method', order: 1 } },
+    { op: 'link', from: '$g1', link: 'partOf', to: p.ref },
+    { op: 'create', type: 'Gap', as: 'g2', fields: { title: 'Gains are not separated from smoothing', kind: 'confounded', cites: 'smith2024', order: 2 } },
+    { op: 'link', from: '$g2', link: 'partOf', to: p.ref },
+    { op: 'create', type: 'Question', as: 'q1', fields: { title: 'Can a forecast beat persistence leak-free?', role: 'primary', status: 'answered', answer: 'Yes, by 1.2 pp JS.', order: 1 } },
+    { op: 'link', from: '$q1', link: 'partOf', to: p.ref },
+    { op: 'link', from: '$q1', link: 'about', to: 'lab:RQ1' },
+    { op: 'create', type: 'Question', as: 'q2', fields: { title: 'Is the gain dynamics or a better present?', role: 'primary', status: 'partial', answer: '', order: 2 } },
+    { op: 'link', from: '$q2', link: 'partOf', to: p.ref },
+    { op: 'link', from: '$q2', link: 'closes', to: '$g2' },
+    { op: 'create', type: 'Question', as: 'q3', fields: { title: 'Does it transfer to arXiv?', role: 'secondary', status: 'open', order: 3 } },
+    { op: 'link', from: '$q3', link: 'partOf', to: p.ref },
+  ])
+  assert.match(run([{ op: 'link', from: 'Q1', link: 'closes', to: 'G1' }]), /closes/)
+  const [q1, q2, q3] = m.questions(p.ref)
+  const [g1, g2] = m.gaps(p.ref)
+  assert.deepEqual([m.numbers(p).get(g1.ref), m.numbers(p).get(q3.ref)], ['G1', 'Q3'])
+  // answers: a contribution answers Q1, a main claim serves it; Q2's main claim answers itself and is contested;
+  // a claim under the open Q3 with no evidence is planned
+  const k = m.addClaim(sec('intro').ref, 'Most of the gain comes from a better present', { role: 'contribution', status: 'backed' })
+  m.setAnswers(k, q1.ref)
+  const c1 = m.addClaim(sec('results').ref, 'A forecast beats persistence', { role: 'main', status: 'backed', strength: 'suggests' })
+  m.setServes(c1, k.ref)
+  m.cite(c1, fig.ref, 'supports')
+  const c2 = m.addClaim(sec('results').ref, 'The dynamics help', { role: 'main', status: 'contested', strength: 'suggests' })
+  m.setAnswers(c2, q2.ref)
+  m.cite(c2, ex11.ref, 'supports')
+  const c3 = m.addClaim(sec('results').ref, 'It transfers to arXiv', { role: 'main', status: 'draft', strength: 'shows' })
+  m.setAnswers(c3, q3.ref)
+  const lone = m.addClaim(sec('results').ref, 'An orphan', { role: 'main', status: 'draft', strength: 'suggests' })
+  m.cite(lone, fig.ref, 'supports')
+
+  // the page's checks
+  const issues = m.risks(m.get(p.ref)).filter((r) => r.kind === 'story').map((r) => `${m.numbers(p).get(r.ref)} ${r.text}`)
+  assert.ok(issues.some((t) => /^G1 no citation/.test(t)))
+  assert.ok(!issues.some((t) => /^G2/.test(t)), 'G2 is closed and cited')
+  assert.ok(issues.some((t) => /^Q2 no answer sentence/.test(t)))
+  assert.ok(issues.some((t) => /^Q2 a primary question with contested claims \(The dynamics help\)/.test(t)))
+  assert.ok(!issues.some((t) => /^Q1/.test(t)), 'Q1: answered, backed main claim behind it')
+  assert.ok(issues.some((t) => /^C4\.4 answers no question/.test(t)), issues.join('\n'))
+  assert.deepEqual(m.glance(m.get(c3.ref)).issues.map((i) => i.kind), [], 'planned: no evidence, no CI is the plan under an open question')
+  assert.equal(m.glance(m.get(c3.ref)).planned, true)
+  assert.equal(m.questionOf(m.get(c1.ref)).ref, q1.ref, 'through the contribution it serves')
+  assert.deepEqual(m.unusedLab(m.get(p.ref)).map((x) => x.label), [], 'RQ1 is used: its sub-questions are in too')
+  const rq2 = lab.addQuestion(proj.ref, 'Does richer DMD help?')
+  assert.deepEqual(m.unusedLab(m.get(p.ref)).map((x) => x.label), ['RQ2'])
+
+  // the brief: the story first, with the warnings beside each piece
+  const b = brief(state, { pkg: 'tj/paper', cfg, others, ms: MS })
+  assert.match(b, /\n {2}Problem: Diachronic LMs go stale after their cutoff\.\n {2}Gaps:\n {4}G1 #\w+ No work forecasts the LM itself beyond the cutoff · closed by Q1 answered {2}⚠ no citation: show the prior work that leaves the gap\n {4}G2 #\w+ Gains are not separated from smoothing · closed by Q2 partial ⚑ {2}✔\n/)
+  assert.match(b, /\n {4}Q1 #\w+ \[primary\] Can a forecast beat persistence leak-free\? · answered · claims C1\.1 backed, C4\.1 backed · lab RQ1 "Does forecasting beat persistence\?" {2}✔\n/)
+  assert.match(b, /\n {4}Q2 #\w+ \[primary\] Is the gain dynamics or a better present\? · partial · claims C4\.2 contested {2}⚠ no answer sentence[^\n]*; a primary question with contested claims: the headline is at risk\n/)
+  assert.match(b, /\n {4}Q3 #\w+ \[secondary\] Does it transfer to arXiv\? · open · claims C4\.3 draft {2}✔\n/)
+  assert.match(b, /\n {2}Lab questions not in this paper: RQ2 "Does richer DMD help\?"\n/)
+  assert.match(b, /- P-01 C4\.4 #\w+ An orphan: a main claim that answers no question/)
+  assert.doesNotMatch(b, /C4\.3 #\w+ It transfers to arXiv: (no evidence|wording too strong)/, 'planned')
+  assert.doesNotMatch(b, /C4\.1 #\w+ [^\n]*answers no question/, 'via the contribution it serves')
+  assert.doesNotMatch(b, /no research questions yet/)
+  assert.match(b, /\n {2}G1 #\w+ No work forecasts/, 'drawn in the tree under the paper')
+  assert.match(b, /\n {2}Q1 #\w+ \[primary\] Can a forecast[^\n]*\n {4}answer: Yes, by 1\.2 pp JS\./)
+  assert.doesNotMatch(b, /answered in another order/)
+  // asked Q1 then Q2, but Q2's answer is told first in Results: out of order
+  m.reorder(m.get(c2.ref), c1.ref)
+  assert.match(brief(state, { pkg: 'tj/paper', cfg, others, ms: MS }), /ACL paper: questions are answered in another order than they are asked[^\n]* \(Q2 comes before Q1\)/)
+  assert.ok(m.risks(m.get(p.ref)).some((r) => /Q2 before Q1/.test(r.text)))
+  // Q3 is no longer open: its claim is no longer planned
+  m.update(m.get(q3.ref), { status: 'partial', answer: 'Yes in JS and perplexity.' })
+  assert.match(brief(state, { pkg: 'tj/paper', cfg, others, ms: MS }), /C4\.3 #\w+ It transfers to arXiv: no evidence/)
+  // deleting the paper takes its story with it
+  m.remove(m.get(p.ref))
+  assert.equal(state.entities.filter((e) => e.type === 'paper.Gap' || e.type === 'paper.Question').length, 0)
+  void rq1
 })

@@ -3,8 +3,12 @@
 // The paper holds the argument; the Research lab holds the evidence and the strategy plan holds the dates. The paper
 // links to them and copies nothing (it reads tj-coding/lab, declared in the manifest's says.reads).
 //
-//   paper.Paper      one paper                       ─ serves ─▶ core.Plan (its goal no gives the writing date)
+//   paper.Paper      one paper (its problem)         ─ serves ─▶ core.Plan (its goal no gives the writing date)
 //                                                    ─ about ──▶ lab.Project (the work it draws on)
+//   paper.Gap        what prior work doesn't do       ─ partOf ─▶ paper.Paper   (cites: the prior work, as keys)
+//   paper.Question   the paper's own question         ─ partOf ─▶ paper.Paper, ─ closes ─▶ paper.Gap,
+//                    (its answer, one sentence)      ─ about ──▶ lab.Question (the lab questions it draws on)
+//                    paper.Claim (a contribution)    ─ answers ─▶ paper.Question
 //   paper.Section    intro, method, results…         ─ partOf ─▶ paper.Paper
 //   paper.Claim      one sentence the paper defends   ─ partOf ─▶ paper.Section
 //                                                    ─ about ──▶ lab.Question
@@ -14,10 +18,14 @@
 //   paper.Objection  what a reviewer will say         ─ partOf ─▶ paper.Claim
 //   paper.Exhibit    a figure or table in the paper   ─ partOf ─▶ paper.Section, ─ about ─▶ lab.Evidence
 //
+// The story runs top-down: problem → gaps → questions → their answers (contributions) → main claims → lab evidence.
+// Each check follows it one link down (a gap no question closes, a question nothing answers, a main claim that
+// answers no question); a claim under a question still open is planned, so an early outline isn't all warnings.
+//
 // The one rule for wording: a claim's strength must match its evidence. "shows" needs a backing result whose
 // outcome is supports, and a CI that excludes 0; otherwise the claim is flagged with "suggests" offered instead.
 
-export const T = { paper: 'paper.Paper', section: 'paper.Section', claim: 'paper.Claim', objection: 'paper.Objection', exhibit: 'paper.Exhibit' }
+export const T = { paper: 'paper.Paper', section: 'paper.Section', claim: 'paper.Claim', objection: 'paper.Objection', exhibit: 'paper.Exhibit', gap: 'paper.Gap', question: 'paper.Question' }
 export const LAB = { project: 'lab.Project', question: 'lab.Question', experiment: 'lab.Experiment', evidence: 'lab.Evidence' }
 export const TYPES = [
   { type: T.paper, label: 'Paper', traits: ['titled', 'dated', 'status'], sameAs: 'schema:ScholarlyArticle' },
@@ -25,7 +33,20 @@ export const TYPES = [
   { type: T.claim, label: 'Claim', kindOf: 'core.Note', traits: ['titled', 'status', 'partOf'], sameAs: 'schema:Claim' },
   { type: T.objection, label: 'Objection', kindOf: 'core.Note', traits: ['titled', 'status', 'partOf'] },
   { type: T.exhibit, label: 'Exhibit', kindOf: 'core.Note', traits: ['titled', 'partOf', 'about'] },
+  { type: T.gap, label: 'Research gap', kindOf: 'core.Note', traits: ['titled', 'partOf'] },
+  { type: T.question, label: 'Paper question', kindOf: 'core.Goal', traits: ['titled', 'status', 'partOf', 'about'] },
 ]
+/** The paper's own links (kinds of the standard ones): agents may write them short ('closes'). */
+export const L = { closes: 'paper.closes', answers: 'paper.answers', cites: 'paper.cites' }
+export const LINKS = [
+  { id: L.closes, kindOf: 'serves', desc: 'A paper question closes a gap' },
+  { id: L.answers, kindOf: 'serves', desc: 'A claim (a contribution) answers a paper question' },
+  { id: L.cites, kindOf: 'relatedTo', desc: 'A gap cites the prior work that leaves it' },
+]
+export const G_KIND = { method: 'No method', evaluation: 'No evaluation', confounded: 'Confounded', setting: 'Untested setting' }
+export const Q_ROLE = { primary: 'Primary', secondary: 'Secondary' }
+export const Q_STATUS = { open: 'Open', partial: 'Partial', answered: 'Answered', dropped: 'Dropped' }
+const Q_LIVE = ['open', 'partial', 'answered']
 export const P_STATUS = { outline: 'Outline', drafting: 'Drafting', review: 'Internal review', submitted: 'Submitted', rebuttal: 'Rebuttal', accepted: 'Accepted', rejected: 'Rejected', camera: 'Camera-ready' }
 export const S_KIND = { intro: 'Introduction', related: 'Related work', method: 'Method', setup: 'Setup', results: 'Results', analysis: 'Analysis', limitations: 'Limitations', appendix: 'Appendix' }
 export const ROLES = { contribution: 'Contribution', main: 'Main', supporting: 'Supporting', motivation: 'Motivation', limitation: 'Limitation', future: 'Future work' }
@@ -76,6 +97,8 @@ export function makeModel(lc) {
     claims: (sectionRef) => childrenOf(T.claim, sectionRef),
     objections: (claimRef) => childrenOf(T.objection, claimRef),
     exhibits: (sectionRef) => childrenOf(T.exhibit, sectionRef),
+    gaps: (paperRef) => childrenOf(T.gap, paperRef),
+    questions: (paperRef) => childrenOf(T.question, paperRef),
     /** Every claim of a paper, in section order, with its section. */
     allClaims: (paperRef) => m.sections(paperRef).flatMap((s) => m.claims(s.ref).map((c) => ({ c, s }))),
     allExhibits: (paperRef) => m.sections(paperRef).flatMap((s) => m.exhibits(s.ref).map((e) => ({ e, s }))),
@@ -90,6 +113,8 @@ export function makeModel(lc) {
       const n = new Map()
       const i = m.papers().findIndex((x) => x.ref === p.ref)
       n.set(p.ref, `P-${String(i + 1).padStart(2, '0')}`)
+      m.gaps(p.ref).forEach((g, gi) => n.set(g.ref, `G${gi + 1}`))
+      m.questions(p.ref).forEach((q, qi) => n.set(q.ref, `Q${qi + 1}`))
       m.sections(p.ref).forEach((s, si) => {
         n.set(s.ref, `S${si + 1}`)
         m.claims(s.ref).forEach((c, ci) => { n.set(c.ref, `C${si + 1}.${ci + 1}`); m.objections(c.ref).forEach((o, oi) => n.set(o.ref, `O${si + 1}.${ci + 1}.${oi + 1}`)) })
@@ -199,15 +224,17 @@ export function makeModel(lc) {
       const issues = []
       const counts = c.status !== 'cut'
       const strong = backing.filter((x) => m.outcomeOf(x.rec) === 'supports')
+      // a claim under a question still open is planned: no evidence yet is the plan, not a fault
+      const planned = m.questionOf(c)?.status === 'open'
       if (counts && NEEDS_EVIDENCE.includes(c.role || 'main')) {
-        if (!backing.length && !needs.length) issues.push({ kind: 'gap', text: 'no evidence' })
+        if (!backing.length && !needs.length) issues.push(planned ? { kind: 'planned', text: 'planned: its question is still open' } : { kind: 'gap', text: 'no evidence' })
         else if (backing.length && !strong.length) issues.push({ kind: 'weak', text: 'backed only by results that are inconclusive or refute it' })
       }
       if (counts && against.length && !m.objections(c.ref).some((o) => o.status === 'answered' || o.status === 'conceded')) issues.push({ kind: 'contradicted', text: `contradicted by ${against.length} result${against.length === 1 ? '' : 's'}, not yet addressed (answer it in an objection, or say it as a limitation)` })
       if (counts && pending.length) issues.push({ kind: 'pending', text: `contradicted (pending): ${pending.map((x) => x.rec.title).join('; ')} isn't finished and may disagree` })
       if (counts && (c.strength || 'shows') === 'shows' && NEEDS_EVIDENCE.includes(c.role || 'main')) {
-        if (!strong.length) issues.push({ kind: 'wording', text: 'says "shows" with no backing result whose outcome is supports', fix: 'suggests' })
-        if (!String(c.ci ?? '').trim()) issues.push({ kind: 'ci', text: 'says "shows" with no CI given (one that excludes 0)', fix: 'suggests' })
+        if (!strong.length && !planned) issues.push({ kind: 'wording', text: 'says "shows" with no backing result whose outcome is supports', fix: 'suggests' })
+        if (!String(c.ci ?? '').trim() && !planned) issues.push({ kind: 'ci', text: 'says "shows" with no CI given (one that excludes 0)', fix: 'suggests' })
       }
       for (const x of ev) if (x.broken) issues.push({ kind: 'broken', text: `cites a deleted lab record: ${x.broken.title}` })
       for (const x of ev) if (x.stale.length) issues.push({ kind: 'stale', text: `${x.rec.title ?? x.ref}: ${x.stale.join(', ')} changed since it was linked`, ref: x.ref, p: x.p })
@@ -217,7 +244,11 @@ export function makeModel(lc) {
       }
       if (counts && open.length) issues.push({ kind: 'objection', text: `${open.length} reviewer objection${open.length === 1 ? '' : 's'} still open` })
       if (counts && c.role === 'contribution' && !m.behind(c).some((x) => x.role === 'main' && x.status !== 'cut')) issues.push({ kind: 'contribution', text: 'no main claim behind it (link one: main claim serves this contribution)' })
-      return { backing, against, pending, needs, open, issues, suggest: issues.find((i) => i.fix)?.fix ?? '' }
+      const pp = m.paperOf(c)
+      const story = counts && (c.role === 'main' || c.role === 'contribution') && pp && m.questions(pp.ref).length && !m.questionOf(c) ? c.role : null
+      if (story === 'main') issues.push({ kind: 'story', text: 'answers no question: cut it, or it shows a missing question (link it to a contribution that answers one)' })
+      if (story === 'contribution') issues.push({ kind: 'story', text: 'a contribution that answers no question (choose the question it answers)' })
+      return { backing, against, pending, needs, open, issues: issues.filter((i) => i.kind !== 'planned'), planned: planned && issues.some((i) => i.kind === 'planned'), suggest: issues.find((i) => i.fix)?.fix ?? '' }
     },
     /** The status the evidence points to (the person sets it; the page offers this). */
     suggestedStatus(c) {
@@ -240,6 +271,7 @@ export function makeModel(lc) {
       const out = []
       const due = m.dueOf(p)
       for (const { c } of m.allClaims(p.ref)) for (const i of m.glance(c, { due }).issues) out.push({ ...i, target: i.ref, ref: c.ref })
+      out.push(...m.storyIssues(p))
       const secs = m.sections(p.ref)
       if (!secs.some((s) => s.kind === 'limitations')) out.push({ ref: p.ref, kind: 'venue', text: 'no Limitations section (ACL/ARR requires one)' })
       const main = m.allExhibits(p.ref).filter(({ e }) => (e.placement || 'main') === 'main').length
@@ -250,6 +282,85 @@ export function makeModel(lc) {
         else if (l.broken || !get(l.o)) out.push({ ref: e.ref, kind: 'broken', text: `shows a deleted lab result: ${l.broken?.title ?? l.o}` })
         else if (l.pin && changedSince(l.pin, get(l.o)).length) out.push({ ref: e.ref, kind: 'stale', text: `its lab result changed since it was placed (${changedSince(l.pin, get(l.o)).join(', ')})`, target: l.o, p: 'about' })
       }
+      return out
+    },
+
+    // ── the story: problem → gaps → questions → answers ──
+    /** The gaps a question closes (refs). */
+    closesOf: (q) => d.links(q.ref).filter((l) => l.s === q.ref && l.p === L.closes && typeOf(l.o) === T.gap).map((l) => l.o),
+    /** The questions that close a gap. */
+    closedBy: (g) => d.links(g.ref).filter((l) => l.o === g.ref && l.p === L.closes && typeOf(l.s) === T.question).map((l) => get(l.s)).filter(Boolean),
+    toggleCloses(q, gapRef) { if (m.closesOf(q).includes(gapRef)) d.unrelate(q.ref, L.closes, gapRef); else d.relate(q.ref, L.closes, gapRef) },
+    /** The questions a claim answers itself (refs). */
+    questionsAnswered: (ref) => (ref ? d.links(ref).filter((l) => l.s === ref && l.p === L.answers && typeOf(l.o) === T.question).map((l) => l.o) : []),
+    /** The question a claim answers: its own, or the one the contribution it serves answers. */
+    questionOf(c) {
+      const own = m.questionsAnswered(c.ref)[0] ?? m.questionsAnswered(m.servesOf(c))[0]
+      return own ? get(own) : null
+    },
+    /** A claim answers this question (one question per claim; '' unlinks). */
+    setAnswers(c, qRef) {
+      for (const o of m.questionsAnswered(c.ref)) d.unrelate(c.ref, L.answers, o)
+      if (qRef) d.relate(c.ref, L.answers, qRef)
+    },
+    /** The claims that answer a question: those linked to it, and the main claims behind them. [{ c, via }] */
+    claimsFor(q) {
+      const direct = d.links(q.ref).filter((l) => l.o === q.ref && l.p === L.answers && typeOf(l.s) === T.claim).map((l) => get(l.s)).filter(Boolean)
+      return [...direct.map((c) => ({ c, via: null })), ...direct.flatMap((x) => m.behind(x).map((c) => ({ c, via: x })))]
+    },
+    /** The lab questions a paper question draws on. */
+    labQuestionsOf: (q) => d.links(q.ref).filter((l) => l.s === q.ref && l.p === 'about' && typeOf(l.o) === LAB.question).map((l) => ({ ref: l.o, rec: l.broken ? null : get(l.o), l })),
+    /** The lab questions under the paper's lab project that none of its questions draws on ("not in this paper"). */
+    unusedLab(p) {
+      const proj = m.labOf(p.ref)
+      if (!proj || !m.questions(p.ref).length) return []
+      const used = new Set(m.questions(p.ref).flatMap((q) => m.labQuestionsOf(q).map((x) => x.ref)))
+      const labels = m.labNumbers(proj)
+      // one in use takes its sub-questions and the question it is part of with it (RQ1 used: RQ1a is in too)
+      const up = (ref) => { const out = []; for (let x = parentRef({ ref }), i = 0; x && i < 6; x = parentRef({ ref: x }), i++) out.push(x); return out }
+      const inUse = (ref) => used.has(ref) || up(ref).some((x) => used.has(x)) || [...used].some((u) => up(u).includes(ref))
+      return [...labels].filter(([ref]) => typeOf(ref) === LAB.question && !inUse(ref)).map(([ref, label]) => ({ ref, label, rec: get(ref) }))
+    },
+    addGap(paperRef, title, f = {}) {
+      const g = d.create(T.gap, { title, kind: '', cites: '', order: nextOrder(m.gaps(paperRef)), ...f })
+      d.relate(g.ref, 'partOf', paperRef)
+      return g
+    },
+    addQuestion(paperRef, title, f = {}) {
+      const q = d.create(T.question, { title, role: m.questions(paperRef).length ? 'secondary' : 'primary', answer: '', status: 'open', order: nextOrder(m.questions(paperRef)), ...f })
+      d.relate(q.ref, 'partOf', paperRef)
+      return q
+    },
+    /**
+     * The story's checks, top-down (the brief's too): [{ ref, kind: 'story', text }].
+     * A gap no question closes or with no citation; a question nothing answers, whose answer has no main claim behind
+     * it, marked answered with no backed main claim, or (primary) with contested claims; questions answered in
+     * another order than they are asked; no questions at all.
+     */
+    storyIssues(p) {
+      const out = []
+      const qs = m.questions(p.ref)
+      const live = qs.filter((q) => Q_LIVE.includes(q.status || 'open'))
+      if (!qs.length) out.push({ ref: p.ref, kind: 'story', text: 'no research questions yet: write the story first (problem, gaps, questions)' })
+      for (const g of m.gaps(p.ref)) {
+        if (!m.closedBy(g).some((q) => Q_LIVE.includes(q.status || 'open'))) out.push({ ref: g.ref, kind: 'story', text: 'no question closes this gap: a promise the paper doesn\'t keep' })
+        if (!String(g.cites ?? '').trim() && !d.links(g.ref).some((l) => l.s === g.ref && l.p === L.cites)) out.push({ ref: g.ref, kind: 'story', text: 'no citation: show the prior work that leaves the gap' })
+      }
+      for (const q of live) {
+        const cs = m.claimsFor(q).filter(({ c }) => c.status !== 'cut')
+        const mains = cs.filter(({ c }) => c.role === 'main')
+        if ((q.status === 'answered' || q.status === 'partial') && !String(q.answer ?? '').trim()) out.push({ ref: q.ref, kind: 'story', text: 'no answer sentence (the paper\'s answer, in one sentence)' })
+        if (!cs.length) out.push({ ref: q.ref, kind: 'story', text: 'no claim answers it (a contribution answers the question; main claims serve the contribution)' })
+        else if (!mains.length) out.push({ ref: q.ref, kind: 'story', text: 'its answer has no main claim behind it' })
+        if (q.status === 'answered' && mains.length && !mains.some(({ c }) => c.status === 'backed')) out.push({ ref: q.ref, kind: 'story', text: 'marked answered, but no main claim behind it is backed' })
+        const contested = cs.filter(({ c }) => c.status === 'contested')
+        if (q.role === 'primary' && contested.length) out.push({ ref: q.ref, kind: 'story', text: `a primary question with contested claims (${contested.map(({ c }) => c.title).join('; ')}): the headline is at risk` })
+      }
+      // asked in one order, answered (main claims, in section order) in another
+      const at = new Map(m.allClaims(p.ref).map(({ c }, i) => [c.ref, i]))
+      const seq = qs.map((q) => ({ q, i: Math.min(...m.claimsFor(q).filter(({ c }) => c.role === 'main').map(({ c }) => at.get(c.ref) ?? Infinity)) })).filter((x) => x.i < Infinity)
+      const back = seq.findIndex((x, i) => i > 0 && x.i < seq[i - 1].i)
+      if (back > 0) out.push({ ref: p.ref, kind: 'story', text: `questions are answered in another order than they are asked (Q${qs.indexOf(seq[back].q) + 1} before Q${qs.indexOf(seq[back - 1].q) + 1}): reorder the questions, or the results` })
       return out
     },
 
@@ -337,7 +448,7 @@ export function makeModel(lc) {
     update: (r, f) => d.update(r.ref, f),
     /** Delete a record and what is partOf it (a section's claims and exhibits, a claim's objections). */
     remove(r) {
-      const under = (ref) => d.list(T.claim, { linkedTo: ref }).concat(d.list(T.objection, { linkedTo: ref }), d.list(T.exhibit, { linkedTo: ref }), d.list(T.section, { linkedTo: ref })).filter((x) => parentRef(x) === ref)
+      const under = (ref) => [T.claim, T.objection, T.exhibit, T.section, T.gap, T.question].flatMap((ty) => d.list(ty, { linkedTo: ref })).filter((x) => parentRef(x) === ref)
       for (const k of under(r.ref)) m.remove(k)
       d.delete(r.ref)
     },

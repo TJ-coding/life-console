@@ -7,6 +7,7 @@
 // Planner tools (today, find, add/change a task, add a deadline: server/mcp-planner.mjs) need a second permission
 // the person gives on the trusted page (/trust?do=claude-planner adds the 'planner' scope to the same token).
 // The same permission lets Claude read and change an installed extension's own records (server/mcp-extdata.mjs).
+import { LINKS } from '../src/sdk/vocabulary.js'
 import { workshopPrompt } from '../src/sdk/prompt.js'
 import { checkFilesCode } from './registry.mjs'
 import { ENTRY, filesOf } from '../src/sdk/files.js'
@@ -669,7 +670,9 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
             if (!reads.has(f.pkg.split('/').pop())) throw Object.assign(new Error(`${r} is in ${f.pkg}, which ${part.pkg} doesn't declare in says.reads: publish a version that does (the person sees it when they update)`), { status: 400 })
             return f.ref
           }
-          const out = extdata.changeData(s, { pkg: part.pkg, changes, resolve, created: tk.created, known: briefs.knownFields(pi.brief), reads, alias, describe: briefs.crossLinks(s, { pkg: part.pkg, others: oth }).describe })
+          // link kinds the installed extensions declare (as kinds of the standard ones): 'paper.answers'
+          const links = all.flatMap((p) => (p.links ?? []).filter((l) => LINKS[l.kindOf]).map((l) => l.id))
+          const out = extdata.changeData(s, { pkg: part.pkg, changes, resolve, created: tk.created, known: briefs.knownFields(pi.brief), reads, alias, links, describe: briefs.crossLinks(s, { pkg: part.pkg, others: oth }).describe })
           lines.push(parts.length > 1 ? `In ${part.pkg}:\n${out}` : out)
         }
         for (const [p, tk] of touched) {

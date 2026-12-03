@@ -7,13 +7,34 @@ The paper holds the argument; the [Research lab](../lab/README.md) holds the evi
 the dates. The paper links to them and copies nothing. It declares `says.reads: ['tj-coding/lab']`, shown when you
 install it, so it can see the lab's records (never change them).
 
+## The story, top-down
+
+A paper is written problem → gaps → questions → answers → evidence, so the story is the spine and sections are
+where each piece is told:
+
+```
+P-01 Paper        problem: what's wrong in the world
+ ├─ G1, G2 Gap    what prior work doesn't do            cites: the prior work that leaves it
+ ├─ Q1, Q2 Question  the paper's own questions          closes → G1; about → lab RQ1, RQ1a …
+ │    answer      one sentence: the paper's answer
+ │    └─ C1.1 contribution  answers → Q1
+ │         └─ C4.1 main claims  serve the contribution  ← lab evidence
+ └─ S1…S5 Sections
+```
+
+The paper's questions are the final research questions; each points at the lab questions it draws on, and the lab
+questions no paper question uses show as "not in this paper". A claim under a question still open is *planned*: no
+evidence yet isn't flagged, so an early outline isn't a wall of warnings.
+
 ## Records
 
 | Record | Fields | Links |
 |---|---|---|
-| `paper.Paper` | title, status (outline · drafting · review · submitted · rebuttal · accepted · rejected · camera), venue, aim, gap, motivation, pages, maxMain (main-text exhibit budget), goal (a plan goal no), due (writing date), rules | serves core.Plan; about lab.Project |
+| `paper.Paper` | title, status (outline · drafting · review · submitted · rebuttal · accepted · rejected · camera), venue, problem, aim, gap and motivation (older free text: prefer Gap records), pages, maxMain (main-text exhibit budget), goal (a plan goal no), due (writing date), rules | serves core.Plan; about lab.Project |
+| `paper.Gap` | title (the gap, one sentence), kind (method · evaluation · confounded · setting), cites (citation keys) | partOf Paper |
+| `paper.Question` | title (the question), role (primary · secondary), answer (one sentence), status (open · partial · answered · dropped) | partOf Paper; closes Gap; about lab.Question; a contribution (or a main claim) answers it |
 | `paper.Section` | title, kind (intro · related · method · setup · results · analysis · limitations · appendix) | partOf Paper |
-| `paper.Claim` | title, statement, role (contribution · main · supporting · motivation · limitation · future), strength (shows · suggests · consistent), status (draft · backed · weak · contested · cut), ci | partOf Section; lab Evidence/Experiment supports / contradicts it; a lab Experiment blocks it (the claim needs it); about lab.Question; a main claim serves a contribution |
+| `paper.Claim` | title, statement, role (contribution · main · supporting · motivation · limitation · future), strength (shows · suggests · consistent), status (draft · backed · weak · contested · cut), ci | partOf Section; lab Evidence/Experiment supports / contradicts it; a lab Experiment blocks it (the claim needs it); about lab.Question; a main claim serves a contribution; answers Question |
 | `paper.Objection` | title (what a reviewer will say), answer, status (open · answered · conceded) | partOf Claim |
 | `paper.Exhibit` | title (caption), kind (figure · table), placement (main · appendix), label | partOf Section; about lab.Evidence |
 
@@ -21,8 +42,16 @@ The wording rule: a claim's strength must match its evidence. "shows" needs a ba
 supports (a result counts with its experiment's outcome) and a CI that excludes 0; otherwise it is flagged with
 "suggests" offered. A contribution stands on the main claims behind it.
 
+Its own links, declared in the manifest as kinds of the standard ones: `paper.closes` (Question → Gap, a kind of
+serves), `paper.answers` (Claim → Question, serves), `paper.cites` (Gap → prior work, relatedTo). Agents may write
+them short (`link: 'closes'`).
+
 ## The page (/m/paper)
 
+- **Story** (the default): the gaps (kind, what they cite, which question closes each), the questions in the order
+  the paper answers them (role, status, answer, the gaps each closes, the lab questions it draws on, the claims that
+  answer it, planned ones marked), the claims that answer no question, the story's checks and the lab questions not
+  in this paper.
 - **Argument**: the outline on the left, the selected claim in the middle (statement, the lab results it rests on as
   thumbnails with outcome and caveat, strength and status, the status its evidence points to, objections), and the
   risks on the right.
@@ -34,6 +63,12 @@ supports (a result counts with its experiment's outcome) and a CI that excludes 
 
 ## Checks
 
+The story, one link down: a gap no question closes, or with no citation; a question nothing answers, whose answer
+has no main claim behind it, marked partial or answered with no answer sentence, or answered with no backed main
+claim; a primary question with contested claims (the headline is at risk); a main claim or contribution that answers
+no question (once the paper has questions); questions answered in another order than they are asked; no questions
+at all. The brief starts with the story (problem, gaps, questions, each with its warnings or ✔).
+
 The same checks on the page (risks) and in the agents' brief (`extension_brief`, "Needs attention", each with its
 #id): a claim with no evidence; backed only by inconclusive or refuting results; contradicted and not addressed (an
 answered or conceded objection addresses it); "shows" too strong or with no CI; a contribution with no main claim
@@ -41,5 +76,6 @@ behind it; lab records changed since they were linked (check them, then link aga
 experiment not done, or not due before the writing date; open objections; no Limitations section; main-text
 exhibits over the budget; an exhibit with no lab result.
 
-Not built yet: the reading list's papers as citations (`cites`, references.bib) and milestone progress computed
+Not built yet: the reading list's papers as citation records (`paper.cites` links, references.bib; for now a gap's
+`cites` field holds citation keys) and milestone progress computed
 from the paper.

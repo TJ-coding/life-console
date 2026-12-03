@@ -1,5 +1,8 @@
-// The paper's page (/m/paper) and its Today card, in the Research lab's visual language. Three views of one paper:
+// The paper's page (/m/paper) and its Today card, in the Research lab's visual language. Four views of one paper:
 //
+//   Story      the spine, top-down: the problem, the gaps prior work leaves (with what it cites), the paper's own
+//              questions with their one-sentence answers, the claims that answer each, and the lab questions each
+//              draws on; the story's checks on the right (a gap no question closes, a question nothing answers…).
 //   Argument   the outline (sections → claims) on the left, the selected claim in the middle (its statement, the lab
 //              results it rests on as thumbnails, its strength and status, reviewer objections), and the risks on
 //              the right (gaps, contradictions, wording too strong, stale or deleted evidence, open objections).
@@ -10,7 +13,7 @@
 //
 // Questions, in order (docs/DESIGN.md): is the argument defensible today? what is weak or missing, and what has to
 // be run before the writing date? Plain DOM, events delegated, as the lab's page.
-import { makeModel, P_STATUS, S_KIND, ROLES, STRENGTH, C_STATUS, O_STATUS, NEEDS_EVIDENCE, LAB, T, todayISO, daysTo, changedSince } from './model.js'
+import { makeModel, P_STATUS, S_KIND, ROLES, STRENGTH, C_STATUS, O_STATUS, NEEDS_EVIDENCE, LAB, T, G_KIND, Q_ROLE, Q_STATUS, todayISO, daysTo, changedSince } from './model.js'
 import { skeleton } from './export.js'
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -27,6 +30,7 @@ const C_GLYPH = { draft: '·', backed: '✔', weak: '~', contested: '⚠', cut: 
 const cStatus = (c) => `<span class="st st-${esc(c.status)}" title="${esc(C_STATUS[c.status] ?? c.status)}">${C_GLYPH[c.status] ?? ''} ${esc(C_STATUS[c.status] ?? c.status)}</span>`
 const OUT_GLYPH = { supports: '<span class="lc-ok" title="Outcome: supports">✓</span>', refutes: '<span class="lc-danger" title="Outcome: refutes">✗</span>', inconclusive: '<span class="lc-warn" title="Outcome: inconclusive">~</span>' }
 const RISK = {
+  story: ['auto_stories', 'Story'],
   gap: ['help', 'No evidence'], pending: ['hourglass_top', 'Contradicted (pending)'], weak: ['trending_down', 'Weak backing'], contradicted: ['compare_arrows', 'Contradicted'], wording: ['format_size', 'Wording too strong'],
   ci: ['format_size', 'Wording too strong'], stale: ['update', 'Changed since linked'], broken: ['link_off', 'Deleted evidence'], needs: ['science', 'Needs an experiment'],
   late: ['event_busy', 'Not due before writing'], objection: ['forum', 'Open objections'], contribution: ['flag', 'Contribution unsupported'], venue: ['checklist', 'Venue checklist'],
@@ -166,6 +170,34 @@ export const STYLES = `
 .pp .menu .pop { position: absolute; right: 0; top: 100%; z-index: 3; background: var(--surface); border: 1px solid var(--border); display: flex; flex-direction: column; min-width: 200px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
 .pp .menu .pop button { border: 0; background: none; color: var(--text); font: inherit; padding: 8px 12px; text-align: left; cursor: pointer; }
 .pp .menu .pop button:hover { background: var(--surface-2); }
+.pp .story { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr) 320px; gap: 12px; align-items: start; padding: 12px; }
+.pp .story .col2 { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+.pp .story .lbl { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: 11px; white-space: nowrap; }
+.pp .prob { font-size: 15px; line-height: 1.45; min-height: 52px; }
+.pp .gp, .pp .qc { border: 1px solid var(--border); background: var(--surface); padding: 6px 8px; display: flex; flex-direction: column; gap: 5px; }
+.pp .gp.warnb, .pp .qc.warnb { border-left: 3px solid var(--warn); }
+.pp .qc.q-answered { border-left: 3px solid var(--accent); } .pp .qc.q-dropped { opacity: .6; }
+.pp .gp .r, .pp .qc .r { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.pp .gp .r > .gt { flex: 1 1 200px; min-width: 0; min-height: 0; font-weight: 600; font-size: 13px; line-height: 1.4; resize: none; }
+.pp .gp .r > input, .pp .qc .r > input.qt { flex: 1 1 200px; min-width: 0; font-weight: 600; }
+.pp .gp .r input.cites { flex: 1; font-weight: 400; font-size: 12px; }
+.pp .qc select, .pp .gp select { width: auto; font-size: 12px; }
+.pp .qc .qt { font-size: 15px; font-weight: 600; line-height: 1.4; min-height: 0; resize: none; }
+.pp .qc .ans { font-size: 14px; min-height: 36px; }
+.pp .tog { border: 1px solid var(--border); border-radius: 2px; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px; padding: 1px 6px; cursor: pointer; }
+.pp .tog.on { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.pp .lq { display: inline-flex; gap: 4px; align-items: center; border: 1px solid var(--border); border-radius: 2px; padding: 0 0 0 6px; font-size: 12px; }
+.pp .lq .x { font-size: 12px; padding: 0 4px; }
+.pp .qc .claims { display: flex; flex-direction: column; gap: 3px; }
+.pp .qc .claims .sub { padding-left: 18px; }
+.pp .plan { font-size: 10.5px; color: var(--info); border: 1px dashed color-mix(in srgb, var(--info) 60%, var(--border)); border-radius: 2px; padding: 0 4px; }
+.pp .warns { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--warn); }
+.pp .qc .pick select { min-width: 160px; }
+@media (max-width: 1200px) { .pp .story { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .pp .story .checks { grid-column: 1 / -1; } }
+.pp .gp .gt, .pp .qc .qt { field-sizing: content; }
+.pp .qc .claims .r { max-width: 100%; flex-wrap: nowrap; }
+.pp .qc .claims .cchip { display: inline-block; height: auto; white-space: normal; text-align: left; min-width: 0; line-height: 1.5; }
+@media (max-width: 800px) { .pp .story { grid-template-columns: minmax(0, 1fr); padding: 8px 0; } .pp .story > * { min-width: 0; } .pp .qc .claims .sub { padding-left: 10px; } }
 @media (max-width: 1200px) { .pp .arg { grid-template-columns: 260px minmax(0, 1fr); } .pp .arg .risks { grid-column: 1 / -1; } }
 @media (max-width: 800px) {
   .pp .arg, .pp .board { grid-template-columns: minmax(0, 1fr); padding: 8px 0 !important; } .pp .arg > *, .pp .board > * { min-width: 0; }
@@ -182,7 +214,7 @@ export const STYLES = `
 export function mountPage(el, lc, { query = {} } = {}) {
   const m = makeModel(lc)
   try { m.reconcile() } catch (e) { console.warn('paper: reconcile', e) }
-  const view = ['exhibits', 'timeline'].includes(query.v) ? query.v : 'argument'
+  const view = ['argument', 'exhibits', 'timeline'].includes(query.v) ? query.v : 'story'
   const ui = { sel: null, adding: null, newPaper: false, details: false, exportMenu: false, drag: null }
   const rec = (ref) => (ref ? m.get(ref) : null)
   const byId = (type, id) => (id ? lc.data.list(type).find((r) => r.id === id) ?? null : null)
@@ -223,7 +255,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
   }
 
   function tabs(p) {
-    return `<nav class="tabs">${m.papers().map((x, i) => `<button class="tab${x.ref === p.ref ? ' on' : ''}" data-go="${esc(href({ p: x.id, v: view === 'argument' ? '' : view }))}"><span class="mono tiny">P-${String(i + 1).padStart(2, '0')}</span> ${esc(x.title)}</button>`).join('')}
+    return `<nav class="tabs">${m.papers().map((x, i) => `<button class="tab${x.ref === p.ref ? ' on' : ''}" data-go="${esc(href({ p: x.id, v: view === 'story' ? '' : view }))}"><span class="mono tiny">P-${String(i + 1).padStart(2, '0')}</span> ${esc(x.title)}</button>`).join('')}
       ${ui.newPaper ? '<span class="tab"><input class="ghost" data-add="paper" placeholder="Working title, then Enter"></span>' : '<button class="tab add" data-act="new-paper">+ Paper</button>'}</nav>`
   }
 
@@ -250,9 +282,10 @@ export function mountPage(el, lc, { query = {} } = {}) {
           <button class="lc-btn sm${ui.details ? ' btn-on' : ''}" data-act="details">${icon('tune', 'sm')} Details</button>
         </div>
         ${ui.details ? detailsView(p) : ''}
+        <div class="line"><b class="mono">PROBLEM</b><input class="ghost" data-field="problem" data-ref="${esc(p.ref)}" value="${esc(p.problem ?? '')}" placeholder="What's wrong in the world, in a sentence or two"></div>
         <div class="line"><b class="mono">AIM</b><input class="ghost" data-field="aim" data-ref="${esc(p.ref)}" value="${esc(p.aim ?? '')}" placeholder="What the paper sets out to show, in one line"></div>
-        <div class="line"><b class="mono">GAP</b><input class="ghost" data-field="gap" data-ref="${esc(p.ref)}" value="${esc(p.gap ?? '')}" placeholder="What prior work misses"></div>
-        <div class="line"><b class="mono">MOTIVATION</b><input class="ghost" data-field="motivation" data-ref="${esc(p.ref)}" value="${esc(p.motivation ?? '')}" placeholder="Why it matters"></div>
+        ${p.gap ? `<div class="line"><b class="mono">GAP</b><input class="ghost" data-field="gap" data-ref="${esc(p.ref)}" value="${esc(p.gap)}" title="Older free text: the gaps are records now (Story)"></div>` : ''}
+        ${p.motivation ? `<div class="line"><b class="mono">MOTIVATION</b><input class="ghost" data-field="motivation" data-ref="${esc(p.ref)}" value="${esc(p.motivation)}" placeholder="Why it matters"></div>` : ''}
         <div class="strip">
           <span class="lbl">Contributions</span>
           ${contribs.map(({ c }) => `<button class="cchip st-${esc(c.status)}${riskOf(c.ref) ? ' risky' : ''}" data-claim="${esc(c.ref)}" title="${esc(c.statement || c.title)}"><span class="no">${esc(no.get(c.ref))}</span> ${C_GLYPH[c.status] ?? ''} ${esc(C_STATUS[c.status] ?? c.status)}${riskOf(c.ref) ? ` <span class="lc-warn">${riskOf(c.ref)}⚑</span>` : ''}</button>`).join('') || '<span class="lc-muted">none yet: give a claim the role Contribution</span>'}
@@ -263,7 +296,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       <section class="lc-panel">
         <div class="ph">
           <div class="seg" role="group" aria-label="View">
-            ${[['argument', 'Argument', 'account_tree'], ['exhibits', 'Exhibits', 'photo_library'], ['timeline', 'Timeline', 'timeline']].map(([v, name]) => `<button class="${view === v ? 'on' : ''}" aria-pressed="${view === v}" data-go="${esc(href({ p: p.id, v: v === 'argument' ? '' : v }))}">${name}</button>`).join('')}
+            ${[['story', 'Story'], ['argument', 'Argument'], ['exhibits', 'Exhibits'], ['timeline', 'Timeline']].map(([v, name]) => `<button class="${view === v ? 'on' : ''}" aria-pressed="${view === v}" data-go="${esc(href({ p: p.id, v: v === 'story' ? '' : v }))}">${name}</button>`).join('')}
           </div>
           <span class="tiny lc-muted">${risks.length ? `${risks.length} risk${risks.length === 1 ? '' : 's'}` : 'no risks found'}</span>
           <span class="spacer"></span>
@@ -273,7 +306,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
             <button data-act="exp" data-fmt="markdown" data-how="copy">Copy Markdown skeleton</button>
             <button data-act="exp" data-fmt="markdown" data-how="file">Download paper.md</button></div>` : ''}</span>
         </div>
-        ${view === 'exhibits' ? exhibitBoard(p, no) : view === 'timeline' ? timeline(p, no) : argument(p, no, risks)}
+        ${view === 'exhibits' ? exhibitBoard(p, no) : view === 'timeline' ? timeline(p, no) : view === 'argument' ? argument(p, no, risks) : story(p, no, risks)}
       </section>
     </div>`
   }
@@ -357,6 +390,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
           <label class="tiny lc-muted" style="display:flex;gap:4px;align-items:center">CI <input class="ghost mono" data-field="ci" data-ref="${esc(c.ref)}" value="${esc(c.ci ?? '')}" placeholder="e.g. [0.8, 2.1] pp" style="width:140px"></label>
         </div>
         ${wording ? `<div class="banner">${icon('format_size', 'sm')} <span>${esc(wording.text)}.</span><span class="spacer"></span><button class="lc-btn sm" data-act="set" data-ref="${esc(c.ref)}" data-k="strength" data-v="suggests">Use “suggests”</button></div>` : ''}
+        ${answersField(p, c, no, g)}
         ${c.role === 'main' || c.role === 'supporting' ? `<div class="f"><label>Behind the contribution</label><select data-act="serves" data-ref="${esc(c.ref)}"><option value="">None</option>${contribs.map(({ c: x }) => `<option value="${esc(x.ref)}"${x.ref === serves ? ' selected' : ''}>${esc(no.get(x.ref))} ${esc(x.title || x.statement)}</option>`).join('')}</select></div>` : ''}
         ${c.role === 'contribution' ? `<div class="f"><label>Main claims behind it</label><div class="tiny">${behind.map((x) => `<button class="cchip st-${esc(x.status)}" data-claim="${esc(x.ref)}"><span class="no">${esc(no.get(x.ref))}</span> ${esc(x.title || x.statement)}</button>`).join(' ') || '<span class="lc-warn">None yet: on a main claim, choose this contribution.</span>'}</div></div>` : ''}
         <div class="sec"><div class="h">${icon('science', 'sm')} Evidence from the lab<span class="spacer"></span>${NEEDS_EVIDENCE.includes(c.role) ? `<span>${g.backing.length} backing · ${g.against.length} against${g.pending.length ? ` · ${g.pending.length} pending` : ''}${g.needs.length ? ` · needs ${g.needs.length}` : ''}</span>` : ''}</div>
@@ -375,6 +409,89 @@ export function mountPage(el, lc, { query = {} } = {}) {
         </div>
       </div>
     </section>`
+  }
+
+  /** On a claim card: the paper question it answers (its own, or through the contribution it serves). */
+  function answersField(p, c, no, g) {
+    if (c.role !== 'contribution' && c.role !== 'main') return ''
+    const qs = m.questions(p.ref)
+    if (!qs.length) return ''
+    const own = m.questionsAnswered(c.ref)[0] ?? ''
+    const via = !own && m.servesOf(c) ? m.questionOf(c) : null
+    const plan = g.planned ? ' <span class="plan" title="Its question is still open: no evidence yet is the plan">planned</span>' : ''
+    if (via) return `<div class="f"><label>Answers</label><div class="tiny"><span class="no">${esc(no.get(via.ref))}</span> ${esc(via.title)} <span class="lc-muted">through ${esc(no.get(m.servesOf(c)))}</span>${plan}</div></div>`
+    return `<div class="f"><label>Answers the paper question${plan}</label><select data-act="answers" data-ref="${esc(c.ref)}"><option value="">${c.role === 'main' && m.servesOf(c) ? 'Through its contribution' : 'None yet'}</option>${qs.map((q) => `<option value="${esc(q.ref)}"${q.ref === own ? ' selected' : ''}>${esc(no.get(q.ref))} ${esc(q.title)}</option>`).join('')}</select></div>`
+  }
+
+  /* ── story view: problem → gaps → questions → answers → claims ── */
+  /** Rows for a wrapping text area, so a long gap or question shows whole. */
+  const rows = (t, per) => Math.max(1, Math.min(4, Math.ceil(String(t ?? '').length / per)))
+  function story(p, no, risks) {
+    const gaps = m.gaps(p.ref)
+    const qs = m.questions(p.ref)
+    const say = (ref) => risks.filter((r) => r.ref === ref && r.kind === 'story')
+    const claims = m.allClaims(p.ref).filter(({ c }) => c.status !== 'cut' && (c.role === 'contribution' || c.role === 'main'))
+    const labPool = labOptions(p, (r) => r.type === LAB.question)
+    const chip = (c, extra = '') => {
+      const g = m.glance(c, { due: m.dueOf(p) })
+      return `<span class="r"><button class="cchip st-${esc(c.status)}${g.issues.length ? ' risky' : ''}" data-claim="${esc(c.ref)}" title="${esc(c.statement || c.title)}"><span class="no">${esc(no.get(c.ref))}</span> <span class="role r-${esc(c.role)}">${esc(ROLES[c.role] ?? c.role)}</span> ${esc(c.title || c.statement)} · ${c.status === 'draft' ? '' : `${C_GLYPH[c.status] ?? ''} `}${esc(C_STATUS[c.status] ?? c.status)}${g.issues.length ? ` <span class="lc-warn">${g.issues.length}⚑</span>` : ''}</button>${g.planned ? '<span class="plan" title="Its question is still open: no evidence yet is the plan">planned</span>' : ''}${extra}</span>`
+    }
+    const gapCard = (gp) => {
+      const by = m.closedBy(gp)
+      const w = say(gp.ref)
+      return `<div class="gp${w.length ? ' warnb' : ''}">
+        <div class="r"><span class="no">${esc(no.get(gp.ref))}</span><textarea class="ghost gt" rows="${rows(gp.title, 40)}" data-field="title" data-ref="${esc(gp.ref)}" placeholder="What prior work doesn't do" aria-label="Gap">${esc(gp.title)}</textarea>
+          <button class="x" data-act="delete" data-ref="${esc(gp.ref)}" title="Delete gap">×</button></div>
+        <div class="r"><select data-field="kind" data-ref="${esc(gp.ref)}" title="Kind of gap"><option value="">Kind…</option>${Object.entries(G_KIND).map(([k, v]) => `<option value="${k}"${gp.kind === k ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>
+          <input class="ghost cites mono" data-field="cites" data-ref="${esc(gp.ref)}" value="${esc(gp.cites ?? '')}" placeholder="Cites: the prior work that leaves it (keys)" aria-label="Citations"></div>
+        <div class="r tiny"><span class="lbl">Closed by</span>${by.map((q) => `<span class="no" title="${esc(q.title)}">${esc(no.get(q.ref))}</span>`).join(' ') || '<span class="lc-muted">no question yet</span>'}</div>
+        ${w.length ? `<div class="warns">${w.map((x) => `<span>⚠ ${esc(x.text)}</span>`).join('')}</div>` : ''}
+      </div>`
+    }
+    const qCard = (q, i) => {
+      const cs = m.claimsFor(q)
+      const direct = cs.filter((x) => !x.via)
+      const closes = new Set(m.closesOf(q))
+      const labs = m.labQuestionsOf(q)
+      const w = say(q.ref)
+      const linkable = claims.filter(({ c }) => !cs.some((x) => x.c.ref === c.ref))
+      return `<div class="qc q-${esc(q.status || 'open')}${w.length ? ' warnb' : ''}">
+        <div class="r"><span class="no">${esc(no.get(q.ref))}</span>
+          <select data-field="role" data-ref="${esc(q.ref)}" title="Primary or secondary">${Object.entries(Q_ROLE).map(([k, v]) => `<option value="${k}"${(q.role || 'primary') === k ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>
+          <span class="spacer"></span>
+          <select data-field="status" data-ref="${esc(q.ref)}" title="Status">${Object.entries(Q_STATUS).map(([k, v]) => `<option value="${k}"${(q.status || 'open') === k ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>
+          <button class="x" data-act="q-move" data-ref="${esc(q.ref)}" data-d="-1" title="Earlier"${i === 0 ? ' disabled' : ''}>↑</button><button class="x" data-act="q-move" data-ref="${esc(q.ref)}" data-d="1" title="Later"${i === qs.length - 1 ? ' disabled' : ''}>↓</button>
+          <button class="x" data-act="delete" data-ref="${esc(q.ref)}" title="Delete question">×</button></div>
+        <textarea class="ghost qt" rows="${rows(q.title, 80)}" data-field="title" data-ref="${esc(q.ref)}" placeholder="The paper's question" aria-label="Question">${esc(q.title)}</textarea>
+        <textarea class="ghost ans" data-field="answer" data-ref="${esc(q.ref)}" placeholder="The paper's answer, in one sentence">${esc(q.answer ?? '')}</textarea>
+        ${gaps.length ? `<div class="r tiny"><span class="lbl">Closes</span>${gaps.map((gp) => `<button class="tog${closes.has(gp.ref) ? ' on' : ''}" data-act="closes" data-ref="${esc(q.ref)}" data-gap="${esc(gp.ref)}" aria-pressed="${closes.has(gp.ref)}" title="${esc(gp.title)}">${esc(no.get(gp.ref))}</button>`).join('')}</div>` : ''}
+        <div class="r tiny"><span class="lbl">Lab</span>${labs.map((x) => `<span class="lq"><span class="no">${esc(labName(x.ref) || '?')}</span> ${esc(x.rec?.title ?? 'deleted')}<button class="x" data-act="q-lab-rm" data-ref="${esc(q.ref)}" data-lab="${esc(x.ref)}" title="Remove">×</button></span>`).join('')}
+          ${labPool ? `<span class="pick"><select data-pick-lq="${esc(q.ref)}" aria-label="A lab question"><option value="">Draws on a lab question…</option>${labPool}</select><button class="lc-btn sm" data-act="q-lab" data-ref="${esc(q.ref)}">Link</button></span>` : ''}</div>
+        <div class="claims"><span class="lbl">Answered by</span>
+          ${direct.map(({ c }) => `${chip(c, `<button class="x" data-act="unanswer" data-claim-ref="${esc(c.ref)}" title="It doesn't answer this question">×</button>`)}${cs.filter((x) => x.via?.ref === c.ref).map((x) => `<div class="sub">${chip(x.c)}</div>`).join('')}`).join('') || '<span class="tiny lc-muted">No claim yet: link its contribution (main claims serve the contribution).</span>'}
+          ${linkable.length ? `<span class="pick"><select data-pick-qc="${esc(q.ref)}" aria-label="A claim"><option value="">Link a claim that answers it…</option>${linkable.map(({ c }) => `<option value="${esc(c.ref)}">${esc(no.get(c.ref))} ${esc(ROLES[c.role])}: ${esc(c.title || c.statement)}</option>`).join('')}</select><button class="lc-btn sm" data-act="answer" data-ref="${esc(q.ref)}">Link</button></span>` : ''}
+        </div>
+        ${w.length ? `<div class="warns">${w.map((x) => `<span>⚠ ${esc(x.text)}</span>`).join('')}</div>` : ''}
+      </div>`
+    }
+    const unused = m.unusedLab(p)
+    const checks = risks.filter((r) => r.kind === 'story')
+    const orphans = claims.filter(({ c }) => !m.questionOf(c) && qs.length)
+    return `<div class="story">
+      <section class="lc-panel"><div class="ph"><h2>Gaps</h2><span class="tiny lc-muted">what prior work doesn't do</span><span class="spacer"></span><span class="mono tiny">${gaps.length}</span></div>
+        <div class="col2">${gaps.map(gapCard).join('')}
+          <input class="ghost addin" style="margin:0;width:100%" data-add="gap" data-ref="${esc(p.ref)}" placeholder="+ A gap: what prior work doesn't do, then Enter"></div>
+      </section>
+      <section class="lc-panel"><div class="ph"><h2>Questions</h2><span class="tiny lc-muted">in the order the paper answers them</span><span class="spacer"></span><span class="mono tiny">${qs.length}</span></div>
+        <div class="col2">${qs.map(qCard).join('')}
+          <input class="ghost addin" style="margin:0;width:100%" data-add="question" data-ref="${esc(p.ref)}" placeholder="+ A question the paper answers, then Enter"></div>
+        ${orphans.length ? `<div class="ph"><h2>Claims that answer no question</h2><span class="spacer"></span><span class="mono tiny">${orphans.length}</span></div><div class="col2">${orphans.map(({ c }) => chip(c)).join('')}</div>` : ''}
+      </section>
+      <section class="lc-panel checks risks"><div class="ph">${icon('auto_stories', 'lc-warn')}<h2>Story checks</h2><span class="spacer"></span><span class="mono tiny">${checks.length}</span></div>
+        ${checks.map((r) => `<div class="rk" ${rec(r.ref)?.type === T.claim ? `data-claim="${esc(r.ref)}"` : ''}><span class="no">${esc(no.get(r.ref) ?? '')}</span><span>${esc(r.text)}</span></div>`).join('') || '<div class="ok-all">✔ The story closes: every gap has a question, every question an answer.</div>'}
+        ${m.labOf(p.ref) && qs.length ? `<div class="grp">${icon('science', 'sm')} Lab questions not in this paper <span class="mono">${unused.length}</span></div>${unused.map((x) => `<div class="rk"><span class="no">${esc(x.label)}</span><span>${esc(x.rec?.title ?? '')}${x.rec?.status ? ` <span class="tiny lc-muted">(${esc(x.rec.status)})</span>` : ''}</span></div>`).join('') || '<div class="none">Every lab question is in the paper.</div>'}` : m.labOf(p.ref) ? '' : '<div class="none tiny">Choose the lab project it draws on (Details) to see the lab questions not in this paper.</div>'}
+      </section>
+    </div>`
   }
 
   /** Lab records to link: results and experiments, by project and question, with their labels. */
@@ -404,13 +521,13 @@ export function mountPage(el, lc, { query = {} } = {}) {
   }
 
   function risksPanel(p, no, risks) {
-    const order = ['gap', 'contradicted', 'pending', 'weak', 'wording', 'ci', 'needs', 'late', 'stale', 'broken', 'contribution', 'objection', 'venue', 'budget', 'exhibit']
+    const order = ['story', 'gap', 'contradicted', 'pending', 'weak', 'wording', 'ci', 'needs', 'late', 'stale', 'broken', 'contribution', 'objection', 'venue', 'budget', 'exhibit']
     const groups = order.map((k) => [k, risks.filter((r) => r.kind === k)]).filter(([, rs]) => rs.length)
     const merged = []
     for (const [k, rs] of groups) { const name = RISK[k][1]; const last = merged[merged.length - 1]; if (last && last.name === name) last.rs.push(...rs); else merged.push({ k, name, rs: [...rs] }) }
     return `<section class="lc-panel risks"><div class="ph">${icon('report', 'lc-warn')}<h2>Risks</h2><span class="spacer"></span><span class="mono tiny">${risks.length}</span></div>
       ${merged.map(({ k, name, rs }) => `<div class="grp">${icon(RISK[k][0], 'sm')} ${esc(name)} <span class="mono">${rs.length}</span></div>
-        ${rs.map((r) => `<div class="rk" ${r.ref && rec(r.ref)?.type === T.claim ? `data-claim="${esc(r.ref)}"` : r.ref && rec(r.ref)?.type === T.exhibit ? `data-go="${esc(href({ p: p.id, v: 'exhibits' }))}"` : ''}><span class="no">${esc(no.get(r.ref) ?? '')}</span><span>${esc(r.text)}</span>${r.kind === 'stale' && r.target ? `<button class="lc-btn sm" data-act="recheck" data-claim-ref="${esc(r.ref)}" data-lab="${esc(r.target)}" data-p="${esc(r.p)}" title="I've looked at it: mark it checked">Checked</button>` : ''}</div>`).join('')}`).join('') || '<div class="ok-all">✔ Nothing to fix: every claim has its evidence.</div>'}
+        ${rs.map((r) => `<div class="rk" ${r.ref && rec(r.ref)?.type === T.claim ? `data-claim="${esc(r.ref)}"` : r.ref && rec(r.ref)?.type === T.exhibit ? `data-go="${esc(href({ p: p.id, v: 'exhibits' }))}"` : r.kind === 'story' && view !== 'story' ? `data-go="${esc(href({ p: p.id }))}"` : ''}><span class="no">${esc(no.get(r.ref) ?? '')}</span><span>${esc(r.text)}</span>${r.kind === 'stale' && r.target ? `<button class="lc-btn sm" data-act="recheck" data-claim-ref="${esc(r.ref)}" data-lab="${esc(r.target)}" data-p="${esc(r.p)}" title="I've looked at it: mark it checked">Checked</button>` : ''}</div>`).join('')}`).join('') || '<div class="ok-all">✔ Nothing to fix: every claim has its evidence.</div>'}
     </section>`
   }
 
@@ -512,7 +629,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const act = t.dataset.act
     if (!act && t.dataset.claim) {
       ui.sel = t.dataset.claim
-      if (view !== 'argument') { lc.ui.navigate(href({ p: paper()?.id, c: rec(ui.sel)?.id })); return }
+      if (view !== 'argument') { lc.ui.navigate(href({ p: paper()?.id, c: rec(ui.sel)?.id, v: 'argument' })); return }
       render(); focusSoon(`.crow[data-claim="${CSS.escape(ui.sel)}"]`); return
     }
     if (!act && t.dataset.go) { e.preventDefault(); lc.ui.navigate(t.dataset.go); return }
@@ -533,13 +650,19 @@ export function mountPage(el, lc, { query = {} } = {}) {
         m.cite(r, v, t.dataset.p); render()
       }
       else if (act === 'cite-q' && r) { const v = el.querySelector(`[data-pick-q="${CSS.escape(r.ref)}"]`)?.value; if (v) { m.cite(r, v, 'about'); render() } }
+      else if (act === 'closes' && r) { m.toggleCloses(r, t.dataset.gap); render() }
+      else if (act === 'q-lab' && r) { const v = el.querySelector(`[data-pick-lq="${CSS.escape(r.ref)}"]`)?.value; if (!v) { lc.ui.toast('Pick a lab question first'); return } lc.data.relate(r.ref, 'about', v); render() }
+      else if (act === 'q-lab-rm' && r) { lc.data.unrelate(r.ref, 'about', t.dataset.lab); render() }
+      else if (act === 'answer' && r) { const v = rec(el.querySelector(`[data-pick-qc="${CSS.escape(r.ref)}"]`)?.value); if (!v) { lc.ui.toast('Pick a claim first'); return } m.setAnswers(v, r.ref); render() }
+      else if (act === 'unanswer') { const cl = rec(t.dataset.claimRef); if (cl) { m.setAnswers(cl, null); render() } }
+      else if (act === 'q-move' && r) { const sibs = m.questions(paper().ref); const i = sibs.findIndex((x) => x.ref === r.ref); const d = Number(t.dataset.d); m.reorder(r, d < 0 ? sibs[i - 1]?.ref : sibs[i + 2]?.ref ?? null); render() }
       else if (act === 'uncite' && c) { m.uncite(c, t.dataset.lab, t.dataset.p); render() }
       else if (act === 'recheck') { const cl = rec(t.dataset.claimRef) ?? c; if (cl) { m.recheck(cl, t.dataset.lab, t.dataset.p); lc.ui.toast('Marked checked'); render() } }
       else if (act === 'recheck-ex' && r) { const l = m.exhibitOf(r); if (l) lc.data.relate(r.ref, 'about', l.o); render() }
       else if (act === 'add-ex') { const p = paper(); const s = defaultSection(p); if (!s) { lc.ui.toast('Add a section first'); return } m.addExhibit(s.ref, t.dataset.lab, t.dataset.v); render() }
       else if (act === 'place' && r) { m.update(r, { placement: t.dataset.v }); render() }
       else if (act === 'delete' && r) {
-        const what = { [T.paper]: 'this paper with its sections, claims and objections (the lab\'s results stay)', [T.section]: 'this section with its claims and exhibits', [T.claim]: 'this claim and its objections', [T.objection]: 'this objection', [T.exhibit]: 'this exhibit (the lab result stays)' }[r.type]
+        const what = { [T.paper]: 'this paper with its sections, claims and objections (the lab\'s results stay)', [T.section]: 'this section with its claims and exhibits', [T.claim]: 'this claim and its objections', [T.objection]: 'this objection', [T.exhibit]: 'this exhibit (the lab result stays)', [T.gap]: 'this gap', [T.question]: 'this question (its claims stay)' }[r.type]
         if (r.type !== T.objection && r.type !== T.exhibit && !confirm(`Delete ${what}?`)) return
         m.remove(r)
         if (r.type === T.paper) { lc.ui.navigate(PAGE); return }
@@ -569,6 +692,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
       if (kind === 'paper') { const p = m.addPaper(v); ui.newPaper = false; lc.ui.navigate(href({ p: p.id })); return }
       if (kind === 'section') { m.addSection(t.dataset.ref, v); ui.adding = null; render(); return }
       if (kind === 'claim') { const c = m.addClaim(t.dataset.ref, v); ui.adding = null; ui.sel = c.ref; render(); focusSoon('[data-field="statement"]'); return }
+      if (kind === 'gap') { m.addGap(t.dataset.ref, v); render(); focusSoon('[data-add="gap"]'); return }
+      if (kind === 'question') { m.addQuestion(t.dataset.ref, v); render(); focusSoon('[data-add="question"]'); return }
       if (kind === 'objection') { m.addObjection(t.dataset.ref, v); render(); focusSoon('[data-add="objection"]') }
     } catch (err) { fail(err) }
   }
@@ -588,6 +713,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (t.dataset.act === 'plan') { m.setPlan(r, t.value || null); if (!t.value) m.update(r, { goal: '' }); render() }
       else if (t.dataset.act === 'lab') { m.setLab(r, t.value || null); render() }
       else if (t.dataset.act === 'serves') { m.setServes(r, t.value || null); render() }
+      else if (t.dataset.act === 'answers') { m.setAnswers(r, t.value || null); render() }
       else if (t.dataset.act === 'move' || t.dataset.act === 'ex-sec') { m.reparent(r, t.value); render() }
     } catch (err) { fail(err); render() }
   }

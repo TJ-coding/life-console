@@ -978,7 +978,7 @@ test('Research lab over MCP: local files by upload link, results in one step, re
   // another extension that declares it reads the lab: shown at install; its claims link to lab records
   const handle = pkg.split('/')[0]
   const PAPER_CODE = CODE.replace("title: 'Habits'", "title: 'Paper'").replaceAll('habits.', 'paper.')
-  const pp = await jo('POST', '/api/registry/publish', { name: 'paper', code: PAPER_CODE, visibility: 'private', manifest: { title: 'Paper', says: { reads: [pkg, 'Not A Package'] }, brief: { title: 'Paper', levels: [{ type: 'paper.Habit', prefix: 'C', status: 'status' }] } } })
+  const pp = await jo('POST', '/api/registry/publish', { name: 'paper', code: PAPER_CODE, visibility: 'private', manifest: { title: 'Paper', says: { reads: [pkg, 'Not A Package'] }, links: [{ id: 'paper.answers', kindOf: 'serves', desc: 'A claim answers a question' }, { id: 'lab.answers', kindOf: 'serves' }, { id: 'paper.odd', kindOf: 'nope' }], brief: { title: 'Paper', levels: [{ type: 'paper.Habit', prefix: 'C', status: 'status' }] } } })
   assert.equal(pp.status, 201, JSON.stringify(pp.body))
   const trust = await jo('GET', `/trust?do=install&pkg=${handle}/paper&hash=${pp.body.hash}`, undefined, NAV)
   assert.match(trust.text, new RegExp(`Reads other extensions</dt><dd class="warn">${pkg.replace('/', '\\/')}: it sees their records and can link to them \\(never changes them\\)`))
@@ -1014,6 +1014,17 @@ test('Research lab over MCP: local files by upload link, results in one step, re
   assert.equal(half.isError, true)
   assert.doesNotMatch((await t('extension_brief', { name: pkg, all: true })).text, /Never kept/, 'nothing of a failed call is kept')
   assert.equal((await t('change_extension_data', { name: `${handle}/paper`, changes: [{ op: 'create', in: 'nothere', type: 'X', fields: { title: 'x' } }] })).isError, true)
+
+  // its own link kinds, declared in the manifest: written short ('answers'), kept as 'paper.answers'; others refused
+  const own = await t('change_extension_data', { name: `${handle}/paper`, changes: [
+    { op: 'create', type: 'Habit', as: 'q', fields: { title: 'Is it dynamics?', status: 'draft' } },
+    { op: 'link', from: 'C-01', link: 'answers', to: '$q' },
+  ] })
+  assert.equal(own.isError, undefined, own.text)
+  assert.match(own.text, /Linked paper\.Habit\/\w+ paper\.answers paper\.Habit\//)
+  assert.ok((await doc()).relations.some((l) => l.p === 'paper.answers' && l.by === `${handle}/paper`))
+  assert.match((await t('change_extension_data', { name: `${handle}/paper`, changes: [{ op: 'link', from: 'C-01', link: 'odd', to: 'C-02' }] })).text, /link must be one of .*paper\.answers, got odd/, 'not a kind of a standard link: dropped')
+  assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RQ1', link: 'answers', to: 'RQ1' }] })).isError, true, "another extension's link isn't the lab's by its short name")
 
   // a plan in full, with what serves it
   await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RP-01', link: 'serves', to: 'core.Plan/SP-01' }] })
