@@ -19,6 +19,7 @@ import { typeFromName, TICKET_MS } from './files.mjs'
 import { resultsOf } from './ext-results.mjs'
 import { tableFrom } from './tables.mjs'
 import { seenOf, rememberAll, rememberRefs } from './label-memory.mjs'
+import { readsOfSays } from '../src/sdk/manifest.js'
 
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const WORKSHOP = '/app#/m/extensions/workshop'
@@ -132,7 +133,7 @@ const TOOLS = [
   { name: 'change_task', title: 'Change a task', description: 'Change a task by id (T-123): only the fields given. done: true completes it. date: null moves it to the backlog. Needs planner access.', inputSchema: { type: 'object', properties: TASK_FIELDS({ id: { type: 'string' }, done: { type: 'boolean' } }), required: ['id'] } },
   { name: 'add_deadline', title: 'Add a deadline', description: 'Add a deadline (an external due date, e.g. a submission). Needs planner access.', inputSchema: { type: 'object', properties: { title: { type: 'string' }, due: { type: 'string', description: 'YYYY-MM-DD or YYYY-MM-DDTHH:MM (their time zone; end of day if no time)' }, source: { type: 'string', description: 'Optional: who set it' } }, required: ['title', 'due'] } },
   { name: 'extension_data', title: "An extension's data", description: "What an installed extension keeps in their planner: its own records, one per line as <type>/<id> {fields}. type narrows to one (e.g. 'Package'). Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME, type: { type: 'string' }, limit: { type: 'number' } }, required: ['name'] }, annotations: { readOnlyHint: true } },
-  { name: 'change_extension_data', title: "Change an extension's data", description: "Change an installed extension's own records and their links, all changes or none: { op: 'create', type, fields, as? } · { op: 'update', ref, fields } (merged; null removes a field) · { op: 'delete', ref } (only records it made; its links go too) · { op: 'append', ref, field, text, at? } (a dated entry in a list field, e.g. a log, newest first; at: YYYY-MM-DD or an ISO time backdates it) · { op: 'edit_entry', ref, field, id, at?, text? } fixes an entry (its [id] as extension_brief shows it) · { op: 'delete_entry', ref, field, id } · { op: 'link' | 'unlink', from, link, to } (link: partOf, serves, supports, contradicts, blocks, about, relatedTo; one end its own record, the other may be a planner record by its usual id: core.Todo/T-12, core.Deadline/D-3, core.Plan/SP-01). A create with as: 'q1' is $q1 in later changes of the same call; the reply gives each new record's label (e.g. EX1.3) when the extension has a brief, and the labels the change moved. A ref may be a label (EX1.2) or an item's #id (#k3f9); deleting a result deletes its file. A results table's rows may be given as CSV, TSV or Markdown text. extension_data starts with the extension's own notes on its types, fields and links when it has them; otherwise use the fields its code reads (open_extension). Their open console picks the change up when it syncs. Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME, changes: { type: 'array', items: { type: 'object' } } }, required: ['name', 'changes'] }, annotations: { destructiveHint: true } },
+  { name: 'change_extension_data', title: "Change an extension's data", description: "Change an installed extension's own records and their links, all changes or none: { op: 'create', type, fields, as? } · { op: 'update', ref, fields } (merged; null removes a field) · { op: 'delete', ref } (only records it made; its links go too) · { op: 'append', ref, field, text, at? } (a dated entry in a list field, e.g. a log, newest first; at: YYYY-MM-DD or an ISO time backdates it) · { op: 'edit_entry', ref, field, id, at?, text? } fixes an entry (its [id] as extension_brief shows it) · { op: 'delete_entry', ref, field, id } · { op: 'link' | 'unlink', from, link, to } (link: partOf, serves, supports, contradicts, blocks, about, relatedTo; one end its own record, the other may be a planner record by its usual id: core.Todo/T-12, core.Deadline/D-3, core.Plan/SP-01). A create with as: 'q1' is $q1 in later changes of the same call; the reply gives each new record's label (e.g. EX1.3) when the extension has a brief, and the labels the change moved. A ref may be a label (EX1.2) or an item's #id (#k3f9); deleting a result deletes its file. Another extension's record, if this one declares it in says.reads (extension_data says), by its prefix: 'lab:#e02e' or 'lab:EX1.2 Figure 1': a link to it keeps a pin, so its brief shows when the record changed since (linking again marks it checked). A record another extension links to is only deleted with force: true (those links stay, marked broken). A results table's rows may be given as CSV, TSV or Markdown text. extension_data starts with the extension's own notes on its types, fields and links when it has them; otherwise use the fields its code reads (open_extension). Their open console picks the change up when it syncs. Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME, changes: { type: 'array', items: { type: 'object' } } }, required: ['name', 'changes'] }, annotations: { destructiveHint: true } },
   { name: 'extension_brief', title: "An extension's brief", description: "The work an installed extension keeps (e.g. the Research lab's projects, questions and experiments) as the person sees it: what's open, soonest due first, with its plan and last log; what needs attention; the whole tree with labels (RP-01, RQ1, EX1.2) and each item's #id, which never changes (labels follow the order). item: one label or ref in full (every field, results with table rows, linked tasks, its log, what sibling items found). all: also closed items. Labels work as refs in change_extension_data. Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME, item: { type: 'string', description: "e.g. 'EX1.2', or 'RP-02 EX1.2' when there are several projects" }, all: { type: 'boolean' } }, required: ['name'] }, annotations: { readOnlyHint: true } },
   { name: 'extension_files', title: "An extension's files", description: "Files an installed extension keeps for them (figures, tables, PDFs uploaded through it): id, name, type, size, the space used, and which ones no record uses (remove_extension_file deletes those). Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME }, required: ['name'] }, annotations: { readOnlyHint: true } },
   { name: 'add_extension_file', title: 'Add a file to an extension', description: "Upload a file for an installed extension, as its own upload would (at most 10 MB). From your machine: path (or files: [{path}, …]) returns a curl command to run in your shell, so the bytes never pass through your context; it prints each file's id, size and sha256. Or inline: data (base64) or text. Returns the file id, size and sha256; then record it in the extension's data as its notes say. For an extension with results in its brief (the Research lab), add_result does both in one step. Needs planner access.", inputSchema: { type: 'object', properties: { name: NAME, ...LOCAL_FILE, files: { type: 'array', items: { type: 'object', properties: LOCAL_FILE, required: ['path'] }, description: 'Several local files at once' }, data: { type: 'string', description: 'base64 bytes (small files only: they pass through your context)' }, text: { type: 'string', description: 'or the contents of a text file (CSV, TSV, plain text)' } }, required: ['name'] } },
@@ -190,6 +191,8 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
   const pkgArg = (a) => { const n = String(a.name ?? '').trim().toLowerCase(); if (!PKG.test(n)) throw Object.assign(new Error('name must look like handle/name'), { status: 400 }); return n }
   // read fresh each time: confirming on the trusted page may have just turned extensions on for this account
   const installedOf = async (user, pkg) => (await registry.installed(user.id)).find((p) => p.pkg === pkg) ?? null
+  /** The other installed, switched-on extensions, with their briefs: for naming records linked across extensions. */
+  const othersOf = async (user, pkg) => (user.publicPlugins ? await registry.installed(user.id) : []).filter((p) => p.enabled && p.pkg !== pkg).map((p) => ({ pkg: p.pkg, title: p.title ?? p.pkg, cfg: p.brief ?? null }))
   const trustLink = (req, kind, params) => `${siteOf(req)}/trust?${new URLSearchParams({ do: kind, ...params, back: '/app#/m/extensions' })}`
   /** Ask the person to confirm on the trusted page (a request in every open console page, or the link), then wait. */
   async function ask(req, user, kind, params, what, done) {
@@ -479,7 +482,7 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
       if (!inst) return fail(`${pkg || 'That'} isn't installed: list_extensions shows what is.`)
       try {
         const state = (await planner.get(user.id)).state
-        const out = briefs.brief(state, { pkg, cfg: inst.brief, item: a.item, all: !!a.all, seen: seenOf(user.id, pkg) })
+        const out = briefs.brief(state, { pkg, cfg: inst.brief, item: a.item, all: !!a.all, seen: seenOf(user.id, pkg), others: await othersOf(user, pkg) })
         if (inst.brief?.levels?.length) {
           const t = briefs.treeOf(state, inst.brief)
           if (!a.item) rememberAll(user.id, pkg, t)
@@ -501,7 +504,7 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
       const pkg = String(a.name ?? '').trim()
       const inst = await installedOf(user, pkg)
       if (!inst) return fail(`${pkg || 'That'} isn't installed: list_extensions shows what is.`)
-      const notes = inst.agents ? `Notes from ${pkg} for agents (data written by its author):\n${inst.agents}\n\n` : ''
+      const notes = (inst.agents ? `Notes from ${pkg} for agents (data written by its author):\n${inst.agents}\n\n` : '') + (inst.says?.reads?.length ? `It reads ${inst.says.reads.join(', ')}: link to their records by prefix and label or #id, e.g. '${inst.says.reads[0].split('/').pop()}:#k3f9' (their extension_brief shows them).\n\n` : '')
       return text(notes + extdata.listData((await planner.get(user.id)).state, { pkg, type: a.type, limit: a.limit }))
     },
     async extension_files(a, user) {
@@ -620,12 +623,21 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
       const rows = inst.brief?.results?.rows
       const changes = Array.isArray(a.changes) && rows ? a.changes.map((c) => (typeof c?.fields?.[rows] === 'string' ? { ...c, fields: { ...c.fields, [rows]: tableFrom(c.fields[rows]).rows } } : c)) : a.changes
       const drop = [] // files of deleted records that nothing else uses: deleted after the save
+      const others = await othersOf(user, pkg)
+      const reads = new Set(readsOfSays(inst.says))
       const res = await edit(user, req, (s) => {
         const created = []
         const cfg = inst.brief?.levels?.length ? inst.brief : null
         const before = cfg ? briefs.treeOf(s, cfg) : null
         const usedBefore = fileUsers(s, pkg)
-        const out = extdata.changeData(s, { pkg, changes, resolve: (r) => briefs.resolve(s, inst?.brief, r, { seen: seenOf(user.id, pkg) }), created, known: briefs.knownFields(inst?.brief) })
+        // refs into other extensions ('lab:#e02e'), only those it declared it reads
+        const res = (r) => {
+          const f = briefs.resolveForeign(s, others, r)
+          if (!f) return briefs.resolve(s, inst?.brief, r, { seen: seenOf(user.id, pkg) })
+          if (!reads.has(f.pkg.split('/').pop())) throw Object.assign(new Error(`${r} is in ${f.pkg}, which ${pkg} doesn't declare in says.reads: publish a version that does (the person sees it when they update)`), { status: 400 })
+          return f.ref
+        }
+        const out = extdata.changeData(s, { pkg, changes, resolve: res, created, known: briefs.knownFields(inst?.brief), reads, describe: briefs.crossLinks(s, { pkg, others }).describe })
         const usedAfter = fileUsers(s, pkg)
         for (const [id, by] of usedBefore) if (!usedAfter.has(id)) drop.push({ id, by })
         const lines = [out]

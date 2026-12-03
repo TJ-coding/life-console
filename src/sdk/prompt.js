@@ -52,7 +52,8 @@ ${description || '(describe it here)'}
   links: [{ id: '<name>.link', kindOf, desc }], events: ['<name>.happened'], sameAs: [{ from, to }],
   pages: [{ title, icon?, mount(el, lc, { params, query }) }], slots: { '<slot>': { mount(el, lc, data) } },
   commands: [{ label, run(lc) }], chords: ['h'], settings: { mount(el, lc) }, styles: 'css', start(lc),
-  says: { internet: ['host'], connections: ['name'] } (say every site you contact).
+  says: { internet: ['host'], connections: ['name'], reads: ['owner/extension'] } (say every site you contact; reads: other
+  extensions whose records it sees and links to, e.g. a paper citing 'tj-coding/lab' results; it never changes them).
 - mount() draws into el with plain DOM (any framework you bundle is fine) and may return a cleanup function.
   Parts render in a Shadow DOM that already has the console's look kit (see "Look and feel").
 - Slots: today.card ({ date }), todo.panel ({ todo }), week.strip, strategy.plan ({ plan }), settings.section.

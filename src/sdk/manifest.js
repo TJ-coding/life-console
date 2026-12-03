@@ -8,7 +8,8 @@
 //     slots: { 'today.card': { mount(el, lc, data), shadow? } },
 //     commands: [{ label, icon?, run(lc) }], chords: [{ key: 'h' }],                      // a chord opens its first page
 //     settings: { mount(el, lc) }, styles: 'css', replaces: ['today' | 'core/sidebar' | 'core/theme'],
-//     says: { internet: ['www.strava.com'], connections: ['strava'], replaces: [...] },    // shown at install
+//     says: { internet: ['www.strava.com'], connections: ['strava'], replaces: [...],      // shown at install
+//             reads: ['tj-coding/lab'] },  // other extensions whose records it sees and links to (never changes)
 //   }
 // `pkg` is its registry name ('alice/habits'); its namespace (vocabulary prefix, module id, /m/<name>) is the name part.
 import { defineModule } from './registry.js'
@@ -25,11 +26,15 @@ export function sdkOk(range = 1) {
 
 export const nsOfPkg = (pkg) => String(pkg).split('/').pop().toLowerCase().replace(/[^a-z0-9-]/g, '-')
 
-/** The vocabulary part: what buildTaxonomy needs. */
-export function vocabOf(pkg, m) {
+/** The other extensions a manifest says it reads: their namespaces ('tj-coding/lab' → 'lab'). */
+export const readsOfSays = (says) => (Array.isArray(says?.reads) ? says.reads : []).slice(0, 10).map((p) => nsOfPkg(p))
+
+/** The vocabulary part: what buildTaxonomy needs. `reads`: what it may see of other extensions (from what the person
+ *  agreed to at install, when given; else the manifest's own `says`). */
+export function vocabOf(pkg, m, { reads } = {}) {
   // forgiving about shape: 'water.Morning' or { id } or { tag | name } all mean the same tag (AI drafts vary)
   const ids = (list, key) => (Array.isArray(list) ? list : []).filter((x) => x != null).map((x) => typeof x === 'string' ? { [key]: x } : { ...x, [key]: x[key] ?? x.id ?? x.name ?? x.tag ?? x.type })
-  return { id: pkg, ns: nsOfPkg(pkg), types: ids(m.types, 'type'), tags: ids(m.tags, 'id'), links: ids(m.links, 'id'), traits: ids(m.traits, 'id'), events: (Array.isArray(m.events) ? m.events : []).map((e) => typeof e === 'string' ? e : e?.id ?? e?.name).filter(Boolean), sameAs: Array.isArray(m.sameAs) ? m.sameAs : [] }
+  return { id: pkg, ns: nsOfPkg(pkg), types: ids(m.types, 'type'), tags: ids(m.tags, 'id'), links: ids(m.links, 'id'), traits: ids(m.traits, 'id'), events: (Array.isArray(m.events) ? m.events : []).map((e) => typeof e === 'string' ? e : e?.id ?? e?.name).filter(Boolean), sameAs: Array.isArray(m.sameAs) ? m.sameAs : [], reads: reads ?? readsOfSays(m.says) }
 }
 
 /** The registry part: a module manifest. PageComponent renders a page's `mount` (src/views/PluginPage.vue). */

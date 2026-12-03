@@ -23,8 +23,15 @@
 // given `seen` (what the caller was last shown: label → ref), it refuses a label that has moved to another record
 // since, rather than act on the wrong one.
 //
+// Links between extensions (src/sdk/xlinks.js): an item's links to and from other extensions' records are shown with
+// the far record live (its label, #id, title, status, outcome, caveat), so a paper's claim shows the lab result it
+// rests on and the lab result shows that a paper cites it. A level's or the results' `watch` (fields) says what makes
+// a link to it stale (a result's file hash, an experiment's outcome); the side that made the link sees stale and
+// broken (deleted) links under "Needs attention".
+//
 // Pure functions: the planner document in, text out. Labels also work as refs in change_extension_data (resolve).
 import { localDate } from './schedule.mjs'
+import { isForeignType, nsOfType, changedSince, pinnedEnd } from '../src/sdk/xlinks.js'
 
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 })
 const MAX_CONFIG = 8000
@@ -54,12 +61,13 @@ export function cleanBrief(b) {
     ...(isStr(l.due) ? { due: l.due } : {}), ...(isStr(l.log) ? { log: l.log } : {}), fields: Object.entries(fields(l.fields)),
     ...(Number(l.nest) >= 1 ? { nest: 1 } : {}), ...(isStr(l.also) ? { also: l.also } : {}),
     ...(Array.isArray(l.extra) ? { extra: l.extra.filter(isStr).slice(0, 30) } : {}),
+    ...(Array.isArray(l.watch) ? { watch: l.watch.filter(isStr).slice(0, 20) } : {}),
   }))
   if (!levels.length) return null
   delete levels[0].nest // the root level is never nested
   delete levels[0].also
   const r = b.results && typeof b.results === 'object' && isStr(b.results.type) ? b.results : null
-  const results = r ? Object.fromEntries(RESULT_KEYS.filter((k) => isStr(r[k])).map((k) => [k, r[k]]).concat([['number', (Array.isArray(r.number) ? r.number : []).filter(isStr).slice(0, 5)]], Array.isArray(r.extra) ? [['extra', r.extra.filter(isStr).slice(0, 30)]] : [])) : null
+  const results = r ? Object.fromEntries(RESULT_KEYS.filter((k) => isStr(r[k])).map((k) => [k, r[k]]).concat([['number', (Array.isArray(r.number) ? r.number : []).filter(isStr).slice(0, 5)]], Array.isArray(r.extra) ? [['extra', r.extra.filter(isStr).slice(0, 30)]] : [], Array.isArray(r.watch) ? [['watch', r.watch.filter(isStr).slice(0, 20)]] : [])) : null
   const flags = (Array.isArray(b.flags) ? b.flags : []).slice(0, 10).filter((f) => isStr(f?.type) && isStr(f?.say)).map((f) => ({
     type: f.type, say: f.say.slice(0, 120), when: fields(f.when),
     ...(isStr(f.without?.link) && isStr(f.without?.from) ? { without: { link: f.without.link, from: f.without.from } } : {}),
@@ -218,17 +226,84 @@ export function labelOf(state, cfg, ref, t = treeOf(state, cfg)) {
   return x ? `${t.nodes.get(x.parent)?.full ?? ''} ${x.what}`.trim() : ''
 }
 
+/**
+ * Links between this extension's records and other extensions' (either way), described with the far record live.
+ * others: installed extensions [{ pkg, title, cfg }] (cfg: their brief, for labels; may be null).
+ */
+export function crossLinks(state, { pkg, others = [] }) {
+  const ns = nsOfPkg(pkg)
+  const ents = new Map((state?.entities ?? []).map((e) => [`${e.type}/${e.id}`, e]))
+  const trees = new Map()
+  const extOf = (type) => others.find((o) => nsOfPkg(o.pkg) === nsOfType(type))
+  const treeFor = (o) => {
+    if (!o?.cfg?.levels?.length) return null
+    if (!trees.has(o.pkg)) trees.set(o.pkg, treeOf(state, o.cfg))
+    return trees.get(o.pkg)
+  }
+  const typeOf = (ref) => ref.slice(0, ref.lastIndexOf('/'))
+  /** 'lab EX1a.1 Figure 2 #e02e "JS by cutoff" (outcome supports; caveat: sample-based)' */
+  const name = (ref) => {
+    const rec = ents.get(ref)
+    const o = extOf(typeOf(ref))
+    const t = treeFor(o)
+    const label = t ? labelOf(state, o.cfg, ref, t).replace(/^\S+-\d+ /, '') : ''
+    const id = t?.short.get(ref) ?? ''
+    if (!rec) return `${nsOfType(typeOf(ref))} ${ref} (not found)`
+    const lv = o?.cfg?.levels?.find((l) => l.type === rec.type)
+    const facts = [lv?.status && rec[lv.status] ? rec[lv.status] : '', rec.outcome ? `outcome ${rec.outcome}` : '', rec.caveat ? `caveat: ${clip(rec.caveat, 80)}` : ''].filter(Boolean)
+    return `${nsOfType(rec.type)} ${label || rec.type}${id ? ` ${id}` : ''} "${clip(rec.title ?? rec.name ?? rec.statement ?? rec.id, 70)}"${facts.length ? ` (${facts.join('; ')})` : ''}`
+  }
+  const watchOf = (ref) => {
+    const o = extOf(typeOf(ref))
+    const type = ents.get(ref)?.type
+    return o?.cfg?.levels?.find((l) => l.type === type)?.watch ?? (o?.cfg?.results?.type === type ? o.cfg.results.watch : null) ?? null
+  }
+  /** One record's links to and from other extensions: [{ l, far, dir, mine, stale: [fields], broken, text }] */
+  const links = (ref) => (state?.relations ?? []).filter((l) => (l.s === ref && isForeignType(typeOf(l.o), ns)) || (l.o === ref && isForeignType(typeOf(l.s), ns))).map((l) => {
+    const far = l.s === ref ? l.o : l.s
+    const dir = l.s === ref ? '→' : '←'
+    const rec = ents.get(far)
+    // the pin is of the end in another extension than the link's maker: the far record when this side made it,
+    // this side's own record when the other side did ("changed since the paper linked it")
+    const pinned = pinnedEnd(l, nsOfPkg(l.by))
+    const stale = !l.broken && l.pin && ents.get(pinned) ? changedSince(l.pin, ents.get(pinned), watchOf(pinned)) : []
+    const broken = l.broken || (!rec && l.by === pkg) ? (l.broken ?? { title: far, at: '' }) : null
+    const mine = l.by === pkg
+    const what = broken ? `${nsOfType(typeOf(far))} ${broken.type ? `${broken.type.split('.')[1]} ` : ''}"${broken.title}" [deleted${broken.at ? ` ${String(broken.at).slice(0, 10)}` : ''}]` : name(far)
+    return { l, far, dir, mine, stale, broken, text: `${l.p} ${dir} ${what}${stale.length ? ` [stale: ${stale.join(', ')} changed since it was linked]` : ''}${mine ? '' : ` (linked by ${others.find((o) => o.pkg === l.by)?.title ?? l.by})`}` }
+  })
+  links.describe = name
+  return links
+}
+
+/**
+ * Another extension's record by its prefix and its own label or #id: 'lab:#e02e', 'lab:EX1.2 Figure 1',
+ * 'tj-coding/lab:EX1.2', or a plain ref 'lab.Evidence/…' → { ref, pkg } (null when it isn't such a ref).
+ * others: installed extensions [{ pkg, cfg }].
+ */
+export function resolveForeign(state, others, ref) {
+  const m = /^([a-z0-9-]+(?:\/[a-z0-9-]+)?):(.+)$/.exec(String(ref ?? '').trim())
+  if (!m) return null
+  const o = others.find((x) => x.pkg === m[1] || nsOfPkg(x.pkg) === m[1])
+  if (!o) throw bad(`${m[1]} isn't an installed extension: list_extensions shows what is`)
+  const r = resolve(state, o.cfg, m[2])
+  if (!/^[a-z0-9-]+\.[A-Za-z0-9_]+\/[A-Za-z0-9_-]+$/.test(r) || nsOfType(r.split('/')[0]) !== nsOfPkg(o.pkg)) throw bad(`There's no ${m[2]} in ${o.pkg}: its extension_brief shows the labels and #ids`)
+  return { ref: r, pkg: o.pkg }
+}
+const nsOfPkg = (pkg) => String(pkg).split('/').pop().toLowerCase().replace(/[^a-z0-9-]/g, '-')
+
 const tzOf = (state) => state?.settings?.timezone || 'UTC'
 const daysTo = (date, today) => Math.round((Date.parse(`${String(date).slice(0, 10)}T00:00Z`) - Date.parse(`${today}T00:00Z`)) / 86400000)
 const rel = (n) => (n < 0 ? `${-n}d late` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n}d`)
 
 /** The brief: what's open and due, warnings, the tree; or one item in full (`item`: a label or ref). */
-export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now(), seen = null } = {}) {
+export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now(), seen = null, others = [] } = {}) {
   if (!cfg?.levels?.length) return `${pkg} has no brief: extension_data shows its records.`
   const today = localDate(ms, tzOf(state))
   const t = treeOf(state, cfg)
   if (!t.roots.length) return `${cfg.title ?? pkg}: nothing yet. ${cfg.levels.map((l) => l.type).join(' → ')} records go here (extension_data has the notes on how to add them).`
-  if (item) return detail(state, cfg, t, resolve(state, cfg, item, { seen }), today)
+  const xl = crossLinks(state, { pkg, others })
+  if (item) return detail(state, cfg, t, resolve(state, cfg, item, { seen }), today, xl)
   const isClosed = (n) => n.lv.status && (n.lv.closed ?? []).includes(n.r[n.lv.status])
   const dueOf = (n) => (n.lv.due && n.r[n.lv.due] ? String(n.r[n.lv.due]).slice(0, 10) : '')
   const res = (n) => t.results.get(n.ref) ?? []
@@ -273,6 +348,10 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
       warn.push(`- ${n.full} ${clip(n.r.title, 90)}: ${f.say}`)
     }
   }
+  // links this extension made to other extensions' records that are stale or broken
+  for (const n of [...t.nodes.values(), ...[...t.results.values()].flat().map((x) => ({ ref: x.ref, full: labelOf(state, cfg, x.ref, t), r: x.r }))]) {
+    for (const x of xl(n.ref)) if (x.mine && (x.broken || x.stale.length)) warn.push(`- ${n.full} ${clip(n.r.title ?? '', 60)}: ${x.broken ? 'a link to a deleted record' : 'a stale link'}: ${x.text}${x.stale.length ? ' (look at it, then link again to mark it checked)' : ''}`)
+  }
   if (warn.length) lines.push('Needs attention:', ...warn, '')
   if (confirm.length) lines.push('To confirm with the person (not a fault; only they can say):', ...confirm, '')
 
@@ -289,6 +368,7 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
     if (n.level === 0 && pairs(n.lv.fields).some(([k]) => k === 'aim') && n.r.aim) bits.push(`aim: ${clip(n.r.aim, 120)}`)
     lines.push(`${ind}${n.label} ${t.short.get(n.ref)} ${clip(n.r.title, 100)}${bits.filter(Boolean).length ? ` (${bits.filter(Boolean).join('; ')})` : ''}`)
     // closed items stay when they found something (context for what to do next); the rest fold away
+    for (const x of [...xl(n.ref), ...rs.flatMap((r) => xl(r.ref).map((y) => ({ ...y, text: `${r.what}: ${y.text}` })))].slice(0, 8)) lines.push(`${ind}  ⇄ ${x.text}`)
     const kids = n.kids.filter((k) => all || k.level !== leafLevel || !isClosed(k) || k.kids.length || k.r.outcome || k.r.results || res(k).length)
     for (const k of kids) draw(k, depth + 1)
     const hidden = n.kids.length - kids.length
@@ -309,12 +389,12 @@ function ancestry(t, n) {
   return out
 }
 
-function detail(state, cfg, t, ref, today) {
+function detail(state, cfg, t, ref, today, xl = () => []) {
   const n = t.nodes.get(ref)
   const rc = cfg.results
   if (!n) {
     const r = [...t.results.values()].flat().find((x) => x.ref === ref)
-    if (r) return resultLines(state, cfg, t, r, true).join('\n')
+    if (r) return [...resultLines(state, cfg, t, r, true), ...xl(r.ref).map((x) => `    ⇄ ${x.text}`)].join('\n')
     throw bad(`There's no ${ref}: the brief lists the labels.`)
   }
   const lines = [`# ${n.full} ${n.r.title}`, `ref ${n.ref} (${t.short.get(n.ref)}, never changes)`]
@@ -331,6 +411,8 @@ function detail(state, cfg, t, ref, today) {
   if (empty.length) lines.push(`(not filled in: ${empty.join(', ')})`)
   const rs = t.results.get(n.ref) ?? []
   if (rs.length) { lines.push('', 'Results:'); for (const r of rs) lines.push(...resultLines(state, cfg, t, r, false)) }
+  const cross = [...xl(n.ref), ...rs.flatMap((r) => xl(r.ref).map((y) => ({ ...y, text: `${r.what}: ${y.text}` })))]
+  if (cross.length) { lines.push('', 'Links with other extensions:'); for (const x of cross) lines.push(`- ${x.text}`) }
   const fromOthers = t.also.get(n.ref) ?? []
   if (n.kids.length || fromOthers.length) {
     lines.push('', 'Under it:')

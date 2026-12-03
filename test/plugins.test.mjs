@@ -975,6 +975,28 @@ test('Research lab over MCP: local files by upload link, results in one step, re
   assert.match(withCav, /caveat: sample-based/)
   assert.match(withCav, /Dirty \(ref [^)]*\)\n {4}caveat: dirty commit/)
 
+  // another extension that declares it reads the lab: shown at install; its claims link to lab records
+  const handle = pkg.split('/')[0]
+  const PAPER_CODE = CODE.replace("title: 'Habits'", "title: 'Paper'").replaceAll('habits.', 'paper.')
+  const pp = await jo('POST', '/api/registry/publish', { name: 'paper', code: PAPER_CODE, visibility: 'private', manifest: { title: 'Paper', says: { reads: [pkg, 'Not A Package'] }, brief: { title: 'Paper', levels: [{ type: 'paper.Habit', prefix: 'C', status: 'status' }] } } })
+  assert.equal(pp.status, 201, JSON.stringify(pp.body))
+  const trust = await jo('GET', `/trust?do=install&pkg=${handle}/paper&hash=${pp.body.hash}`, undefined, NAV)
+  assert.match(trust.text, new RegExp(`Reads other extensions</dt><dd class="warn">${pkg.replace('/', '\\/')}: it sees their records and can link to them \\(never changes them\\)`))
+  await confirm(jo, `do=install&pkg=${handle}/paper&hash=${pp.body.hash}`)
+  const claim = await t('change_extension_data', { name: `${handle}/paper`, changes: [
+    { op: 'create', type: 'Habit', as: 'c', fields: { title: 'Dynamics help', status: 'draft' } },
+    { op: 'link', from: 'lab:EX1.1 Table 1', link: 'supports', to: '$c' },
+    { op: 'link', from: '$c', link: 'about', to: `${pkg}:RQ1` },
+  ] })
+  assert.equal(claim.isError, undefined, claim.text)
+  assert.match((await t('extension_data', { name: `${handle}/paper` })).text, /It reads [^:]+\/lab: link to their records by prefix/)
+  assert.match((await t('extension_brief', { name: `${handle}/paper` })).text, /⇄ supports ← lab EX1\.1 Table 1 #\w+ "JS by cutoff"/)
+  assert.match((await t('extension_brief', { name: pkg, item: 'EX1.1' })).text, /Links with other extensions:\n- Table 1: supports → paper C-01 #\w+ "Dynamics help" \(draft\) \(linked by Paper\)/)
+  const refused = await t('change_extension_data', { name: pkg, changes: [{ op: 'delete', ref: 'EX1.1 Table 1' }] })
+  assert.equal(refused.isError, true)
+  assert.match(refused.text, /is linked from another extension: paper C-01 .*Nothing was deleted/)
+  assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RQ1', link: 'about', to: 'paper:C-01' }] })).isError, true, "the lab doesn't declare it reads the paper")
+
   // a plan in full, with what serves it
   await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RP-01', link: 'serves', to: 'core.Plan/SP-01' }] })
   const plan = (await t('read_plan', { id: 'SP-01' })).text
