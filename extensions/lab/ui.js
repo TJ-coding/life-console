@@ -119,12 +119,13 @@ export const STYLES = `
 .lab .subwrap { display: flex; flex-direction: column; margin-top: 4px; }
 .lab .q.subq { border-left-width: 2px; }
 .lab .q.subq .nm { font-size: 13px; }
-.lab .qadd { margin-left: auto; flex: none; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 2px; background: var(--surface); color: var(--accent); font: 600 15px/1 var(--mono, monospace); cursor: pointer; opacity: 0; transition: opacity .12s; padding: 0; }
+.lab .qadd { margin: -2px 0 -2px auto; flex: none; width: 22px; height: 22px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 2px; background: var(--surface) linear-gradient(var(--accent), var(--accent)) center / 10px 2px no-repeat; color: transparent; font-size: 0; cursor: pointer; opacity: 0; transition: opacity .12s; padding: 0; position: relative; }
+.lab .qadd::after { content: ''; position: absolute; left: 50%; top: 50%; width: 2px; height: 10px; margin: -5px 0 0 -1px; background: var(--accent); }
 .lab .node:hover > .r > .qadd, .lab .node.sel > .r > .qadd, .lab .node:focus-within > .r > .qadd { opacity: 1; }
-.lab .qadd:hover, .lab .qadd:focus-visible { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.lab .qadd:hover, .lab .qadd:focus-visible { border-color: var(--accent); background-color: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 @media (hover: none) { .lab .qadd { opacity: 1; } }
-.lab .qmenu { margin-left: auto; flex: none; display: inline-flex; border: 1px solid var(--accent); border-radius: 2px; overflow: hidden; }
-.lab .qmenu button { border: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; padding: 3px 8px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.lab .qmenu { margin: -2px 0 -2px auto; flex: none; display: inline-flex; height: 22px; box-sizing: border-box; border: 1px solid var(--accent); border-radius: 2px; overflow: hidden; }
+.lab .qmenu button { border: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; line-height: 1; height: 100%; margin: 0; padding: 0 8px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
 .lab .qmenu button + button { border-left: 1px solid var(--border); }
 .lab .qmenu button:hover, .lab .qmenu button:focus-visible { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); outline: none; }
 .lab .qmenu kbd { font: 10px var(--mono, monospace); color: var(--muted); border: 1px solid var(--border); border-radius: 2px; padding: 0 3px; }
