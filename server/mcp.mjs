@@ -19,6 +19,7 @@ import { typeFromName, TICKET_MS } from './files.mjs'
 import { resultsOf } from './ext-results.mjs'
 import { tableFrom } from './tables.mjs'
 import { seenOf, rememberAll, rememberRefs } from './label-memory.mjs'
+import { appOf } from './consent.mjs'
 
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const WORKSHOP = '/app#/m/extensions/workshop'
@@ -256,16 +257,21 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
 
   // planner access (a separate permission)
   const askPlanner = (req, tokenName = '') => {
+    const app = appOf(tokenName)
     const machine = String(tokenName).startsWith('Claude: ') ? String(tokenName).slice(8) : ''
-    return fail(`Claude can't see this person's planner: that's a separate permission this connection doesn't have. Ask them, and if they agree, they confirm it here: ${siteOf(req)}/trust?do=claude-planner${machine ? `&machine=${encodeURIComponent(machine)}` : ''} (or Settings → Claude).`)
+    const link = app === 'ChatGPT'
+      ? `${siteOf(req)}/trust?do=chatgpt-planner`
+      : `${siteOf(req)}/trust?do=claude-planner${machine ? `&machine=${encodeURIComponent(machine)}` : ''}`
+    return fail(`${app} can't see this person's planner: that's a separate permission this connection doesn't have. Ask them, and if they agree, they confirm it here: ${link} (or Settings → Claude & AI agents).`)
   }
   /** Edit the planner in the server's lock, like the notification's Mark done. */
   async function edit(user, req, fn) {
     let out
-    const r = await planner.save(user.id, { device: 'Claude', reason: 'claude', mutate: (state) => { state.todos ??= []; out = fn(state) } })
+    const app = req.mcpApp || 'Claude'
+    const r = await planner.save(user.id, { device: app, reason: app.toLowerCase(), mutate: (state) => { state.todos ??= []; out = fn(state) } })
     if (r.notFound) return fail('Their planner is empty: they need to open Life Console once first.')
     onPlannerSaved(user, req)
-    log(`[mcp] ${user.id.slice(0, 8)} planner edit by Claude`)
+    log(`[mcp] ${user.id.slice(0, 8)} planner edit by ${app}`)
     return text(out)
   }
 
@@ -783,7 +789,12 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
     if (req.method === 'DELETE') { const id = String(req.headers['mcp-session-id'] ?? ''); const s = sessions.get(id); const who = s && await auth.identify(req, { scope: 'extensions' }); if (who?.user?.id === s?.uid) sessions.delete(id); return send(res, 204, '') }
     if (req.method !== 'POST') return send(res, 405, { error: 'POST JSON-RPC messages here' }, { Allow: 'POST' })
     const who = await auth.identify(req, { scope: 'extensions' })
-    if (!who || who.via !== 'token') return send(res, 401, { error: 'Connect from the workshop: it makes an access token (Authorization: Bearer …)' }, { 'WWW-Authenticate': 'Bearer realm="life-console"' })
+    if (!who || who.via !== 'token') {
+      // resource_metadata lets ChatGPT find the OAuth endpoints and sign in (server/mcp-oauth.mjs)
+      const meta = `${siteOf(req)}/.well-known/oauth-protected-resource`
+      return send(res, 401, { error: 'Connect an AI app from Settings → Claude & AI agents (Claude Code with a token, or ChatGPT with OAuth).' }, { 'WWW-Authenticate': `Bearer realm="life-console", resource_metadata="${meta}"` })
+    }
+    req.mcpApp = appOf(who.tokenName)
     const body = await readBody(req, 800 * 1024)
     const msgs = Array.isArray(body) ? body : [body]
     const init = msgs.some((m) => m?.method === 'initialize')

@@ -21,10 +21,15 @@ import { tokenRequest } from './oauth.mjs'
 const NONCE_TTL = 15 * 60000
 /** The token Claude's MCP connection uses (server/mcp.mjs): scope 'extensions', plus 'planner' once confirmed here. */
 export const CLAUDE_TOKEN = 'Claude (workshop)'
+/** ChatGPT's MCP connection (server/mcp-oauth.mjs): one OAuth access token, same scopes as Claude's. */
+export const CHATGPT_TOKEN = 'ChatGPT'
 /** Each machine Claude runs on has its own connection (token) 'Claude: <machine>'; without a machine, the first one. */
 export const cleanMachine = (m) => String(m ?? '').replace(/[^\w .()'-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40)
 export const claudeTokenName = (machine) => (cleanMachine(machine) ? `Claude: ${cleanMachine(machine)}` : CLAUDE_TOKEN)
 export const machineOf = (tokenName) => (String(tokenName ?? '').startsWith('Claude: ') ? tokenName.slice(8) : '')
+/** Which AI app a connection belongs to. Names are ours (Settings/consent make them), so this is enough. */
+export const appOf = (tokenName) => (String(tokenName ?? '').startsWith(CHATGPT_TOKEN) ? 'ChatGPT' : 'Claude')
+export const isClaudeConnection = (tokenName) => tokenName === CLAUDE_TOKEN || String(tokenName ?? '').startsWith('Claude: ')
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 export const TRUST_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
@@ -46,6 +51,11 @@ const KINDS = {
   'claude-planner': { title: 'Let Claude see and change your planner', danger: true },
   'claude-planner-off': { title: 'Stop Claude seeing your planner' },
   'claude-remove': { title: 'Disconnect Claude' },
+  // ChatGPT connects through OAuth (server/mcp-oauth.mjs): the authorize page is made by `authorize` below.
+  chatgpt: { title: 'Connect ChatGPT to Life Console', danger: true },
+  'chatgpt-planner': { title: 'Let ChatGPT see and change your planner', danger: true },
+  'chatgpt-planner-off': { title: 'Stop ChatGPT seeing your planner' },
+  'chatgpt-remove': { title: 'Disconnect ChatGPT' },
   'dev-test': { title: 'Live test a draft on your real planner', danger: true },
   'vault-save': { title: 'Save a connection key', danger: true },
   connect: { title: 'Connect an account', danger: true },
@@ -60,7 +70,7 @@ const KINDS = {
   'delete-account': { title: 'Delete your account', danger: true },
 }
 
-export function createConsent({ db, auth, registry, vault, log = () => {}, appPath = '/app', secureFor = () => false, providers = {}, appUrl = '', planner = null, pods = null, podClient = null, siteOf = () => '', fed = null, live = null, checkDraft = () => ({ errors: [] }) }) {
+export function createConsent({ db, auth, registry, vault, log = () => {}, appPath = '/app', secureFor = () => false, providers = {}, appUrl = '', planner = null, pods = null, podClient = null, siteOf = () => '', fed = null, live = null, oauth = null, checkDraft = () => ({ errors: [] }) }) {
   const origin = (req) => appUrl || `${secureFor(req) ? 'https' : 'http'}://${req.headers.host}`
   function page(title, body, { status = 200 } = {}) {
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · Life Console trusted page</title>
@@ -171,6 +181,17 @@ ${v.changelog ? `<p><b>What's new:</b> ${esc(v.changelog.slice(0, 600))}</p>` : 
     } else if (kind === 'claude-remove') {
       action.machine = cleanMachine(q.get('machine'))
       details = `<p>Disconnect Claude on <b>${esc(action.machine || 'your first connection')}</b>. It can't reach Life Console any more; your other machines stay connected.</p>`
+    } else if (kind === 'chatgpt-planner' || kind === 'chatgpt-planner-off') {
+      const has = await auth.hasTokenScope(user.id, CHATGPT_TOKEN, 'planner')
+      if (has === null) return { noChatGpt: true }
+      if (kind === 'chatgpt-planner') {
+        warning = 'ChatGPT will read your tasks, time blocks, deadlines and plans, and sends what it reads to OpenAI. It can add tasks and deadlines and change or complete tasks. It can\'t delete anything.'
+        details = `<p>This is separate from the extension workshop: ChatGPT can build and manage extensions without it.${has ? ' <b>It already can see your planner.</b>' : ''}</p><p class="muted">Every change is labelled "ChatGPT" and kept in your planner's snapshots. Switch it off any time in Settings → Claude &amp; AI agents.</p>`
+      } else {
+        details = `<p>ChatGPT keeps working in your workshop, but can no longer read or change your planner.${has ? '' : ' <span class="muted">(It can\'t now either.)</span>'}</p>`
+      }
+    } else if (kind === 'chatgpt-remove') {
+      details = '<p>Disconnect ChatGPT. It can\'t reach Life Console any more; connecting it again starts a new permission screen.</p>'
     } else if (kind === 'claude-planner' || kind === 'claude-planner-off') {
       action.machine = cleanMachine(q.get('machine'))
       const has = await auth.hasTokenScope(user.id, claudeTokenName(action.machine), 'planner')
@@ -258,6 +279,24 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
     return { kind, k, action, details, fields, warning, gentle, formAction }
   }
 
+  /** GET /oauth/authorize (server/mcp-oauth.mjs): the trusted page ChatGPT's sign-in opens. The code goes back to
+   *  ChatGPT, not to the console, so this page is the only place the person says yes. */
+  async function authorize(req, client, p) {
+    const who = await auth.identify(req)
+    if (!who || who.via !== 'session') return page('Sign in first', `<h1>Sign in first</h1><p>ChatGPT sent you here to connect, but this browser isn't signed in to Life Console. Sign in, then start the connection from ChatGPT again.</p>${back('Go to Life Console')}`)
+    const action = {
+      kind: 'chatgpt', clientId: client.id, redirectUri: p.redirectUri, state: p.state ?? '',
+      codeChallenge: p.codeChallenge, resource: p.resource ?? '', back: `${appPath}#/settings?claude=1`,
+    }
+    const nonce = await newNonce(who.user.id, action)
+    return page(KINDS.chatgpt.title, `<h1>Connect ChatGPT to Life Console</h1>
+<p><b>${esc(client.name || 'ChatGPT')}</b> wants to use Life Console over MCP. ChatGPT can work in your extension workshop and manage your extensions; installing, updating or switching one on still asks you here.</p>
+<form method="post" action="/trust"><input type="hidden" name="nonce" value="${nonce}"><input type="hidden" name="do" value="chatgpt">
+<label class="check"><input type="checkbox" name="planner" value="1" checked> Also let it read and change my planner: tasks, time blocks, deadlines, plans, and what extensions keep (like research projects). It sends what it reads to OpenAI, or whichever AI the app uses. It can add and change, never delete planner records.</label>
+<div class="row"><button class="yes danger" type="submit" name="decision" value="yes">Connect</button><a class="btn" href="${appPath}">Cancel</a></div></form>
+<p class="muted" style="margin-top:14px;font-size:13px">Signed in as ${esc(who.user.email)}. You can disconnect ChatGPT or change planner access any time in Settings.</p>`)
+  }
+
   async function get(req, res, url) {
     if (!isDocumentNavigation(req)) return { status: 403, html: page('Not available', '<h1>Open this page directly</h1><p>The trusted page only opens as a page of its own, in a browser that sends Fetch Metadata (current Chrome, Edge, Firefox and Safari).</p>').html }
     const who = await auth.identify(req)
@@ -270,6 +309,7 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
     if (d.noHandle) return page('Choose a handle', `<h1>Choose a handle first</h1><p>Your handle is your address for sharing (Extensions → Publishing).</p>${back()}`)
     if (d.noDraft) return page('No draft', `<h1>There's no draft to test</h1><p>Open the workshop, or ask Claude to write one, then try again.</p>${back()}`)
     if (d.noClaude) return page('Connect Claude first', `<h1>Connect Claude first</h1><p>Planner access is added to a Claude connection: connect the machine in Settings → Claude &amp; AI agents (it offers planner access in the same step).</p>${back()}`)
+    if (d.noChatGpt) return page('Connect ChatGPT first', `<h1>Connect ChatGPT first</h1><p>Add Life Console as a custom connector in ChatGPT (Settings → Claude &amp; AI agents has the address), then come back here.</p>${back()}`)
     if (d.noPassword) return page('No password', `<h1>This account signs in with Google</h1><p>It has no password to change.</p>${back()}`)
     const backTo = safeBack(url.searchParams.get('back'))
     d.action.back = backTo
@@ -325,6 +365,26 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
         const gone = await auth.removeApiToken(uid, claudeTokenName(a.machine))
         log(`[consent] claude disconnected${a.machine ? ' (machine)' : ''} for ${uid.slice(0, 8)}`)
         return { msg: gone ? `Disconnected ${a.machine || 'your first connection'}.` : 'It was already disconnected.' }
+      }
+      case 'chatgpt': {
+        // the authorization code goes back to ChatGPT's redirect, not to the console: OAuth owns the reply
+        if (!oauth) return { msg: 'This server cannot connect ChatGPT.' }
+        const planner = form.get('planner') === '1'
+        log(`[consent] chatgpt authorized${planner ? ' with planner' : ''} for ${uid.slice(0, 8)}`)
+        return { redirect: await oauth.authorizeRedirect(uid, a, planner) }
+      }
+      case 'chatgpt-planner':
+      case 'chatgpt-planner-off': {
+        const on = a.kind === 'chatgpt-planner'
+        if (!(await auth.setTokenScope(uid, CHATGPT_TOKEN, 'planner', on))) return { msg: 'Connect ChatGPT first.' }
+        log(`[consent] chatgpt planner access ${on ? 'on' : 'off'} for ${uid.slice(0, 8)}`)
+        return { msg: on ? 'ChatGPT can now see and change your planner.' : 'ChatGPT can no longer see your planner.' }
+      }
+      case 'chatgpt-remove': {
+        const gone = await auth.removeApiToken(uid, CHATGPT_TOKEN)
+        await oauth?.disconnect?.(uid)
+        log(`[consent] chatgpt disconnected for ${uid.slice(0, 8)}`)
+        return { msg: gone ? 'Disconnected ChatGPT.' : 'ChatGPT was already disconnected.' }
       }
       case 'dev-test': {
         await live?.ensure?.(uid)
@@ -464,5 +524,5 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
     }
   }
 
-  return { get, post, oauthCallback, KINDS }
+  return { get, post, authorize, oauthCallback, KINDS }
 }

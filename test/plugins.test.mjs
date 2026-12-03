@@ -1014,6 +1014,82 @@ test('Settings → Claude: shows whether Claude is connected and may see the pla
   assert.equal((await gus('POST', '/api/claude', {})).status, 404, 'no way to switch it outside the trusted page')
 })
 
+test('ChatGPT connects over OAuth: registration, consent, PKCE, planner access, refresh and disconnect', async () => {
+  const ivy = client()
+  await ivy('POST', '/api/auth/signup', { email: 'chatgpt-ivy@x.test', password: 'pw-chatgpt-1234' }, { 'X-Forwarded-For': '10.9.9.21' })
+  await ivy('PUT', '/api/state', { state: { schemaVersion: 2, settings: { timezone: 'UTC' }, todos: [{ id: 'T-1', title: 'ChatGPT finds this', done: false }], deadlines: [], plans: [] }, baseVersion: 0 })
+  // the MCP tells ChatGPT where to sign in
+  assert.deepEqual(JSON.parse((await raw('GET', '/.well-known/oauth-protected-resource')).text), {
+    resource: 'http://lc.test/mcp', authorization_servers: ['http://lc.test'], scopes_supported: ['extensions', 'planner'],
+    bearer_methods_supported: ['header'], resource_name: 'Life Console', resource_documentation: 'http://lc.test/plugins/sdk',
+  })
+  const authMeta = JSON.parse((await raw('GET', '/.well-known/oauth-authorization-server')).text)
+  assert.deepEqual(authMeta.code_challenge_methods_supported, ['S256'])
+  assert.equal(authMeta.authorization_endpoint, 'http://lc.test/oauth/authorize')
+  assert.equal(authMeta.registration_endpoint, 'http://lc.test/oauth/register')
+
+  // ChatGPT registers itself (DCR); only OpenAI's redirect hosts are accepted
+  const bad = await raw('POST', '/oauth/register', JSON.stringify({ redirect_uris: ['https://evil.test/cb'] }), { 'Content-Type': 'application/json' })
+  assert.equal(bad.status, 400)
+  const reg = await raw('POST', '/oauth/register', JSON.stringify({ client_name: 'ChatGPT', redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'], token_endpoint_auth_method: 'none' }), { 'Content-Type': 'application/json' })
+  assert.equal(reg.status, 201)
+  const clientId = JSON.parse(reg.text).client_id
+
+  const verifier = crypto.randomBytes(48).toString('base64url')
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
+  const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
+  const authorize = `/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirect)}&response_type=code&state=st-1&code_challenge=${challenge}&code_challenge_method=S256`
+  const page = await ivy('GET', authorize, undefined, NAV)
+  assert.match(page.text, /Connect ChatGPT to Life Console/)
+  assert.match(page.text, /name="planner" value="1" checked/)
+  const nonce = nonceOf(page.text)
+  const done = await ivy('POST', '/trust', new URLSearchParams({ nonce, do: 'chatgpt', decision: 'yes', planner: '1' }).toString(), NAV)
+  assert.equal(done.status, 303)
+  const back = new URL(done.headers.get('location'))
+  assert.equal(back.origin + back.pathname, redirect)
+  assert.equal(back.searchParams.get('state'), 'st-1')
+  const code = back.searchParams.get('code')
+
+  const exchange = await raw('POST', '/oauth/token', new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: clientId, code_verifier: verifier }).toString(), { 'Content-Type': 'application/x-www-form-urlencoded' })
+  assert.equal(exchange.status, 200, exchange.text)
+  const first = JSON.parse(exchange.text)
+  assert.match(first.access_token, /^lct_/)
+  assert.equal(first.scope, 'extensions planner')
+  assert.ok(first.refresh_token)
+  assert.match((await mcpTool(first.access_token, 'find_in_planner', { query: 'ChatGPT finds' })).content[0].text, /ChatGPT finds this/, 'one consent: planner included')
+
+  const st = (await ivy('GET', '/api/claude')).body.chatgpt
+  assert.equal(st.connected, true)
+  assert.equal(st.planner, true)
+  assert.equal(JSON.stringify(st).includes(first.access_token), false, 'the token never leaves the browser')
+
+  // the code works once; refresh rotates
+  assert.equal((await raw('POST', '/oauth/token', new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: clientId, code_verifier: verifier }).toString(), { 'Content-Type': 'application/x-www-form-urlencoded' })).status, 400)
+  const refreshed = await raw('POST', '/oauth/token', new URLSearchParams({ grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: clientId }).toString(), { 'Content-Type': 'application/x-www-form-urlencoded' })
+  assert.equal(refreshed.status, 200)
+  const second = JSON.parse(refreshed.text)
+  assert.notEqual(second.access_token, first.access_token)
+  assert.equal((await raw('POST', '/oauth/token', new URLSearchParams({ grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: clientId }).toString(), { 'Content-Type': 'application/x-www-form-urlencoded' })).status, 400, 'a refresh token works once')
+
+  // planner access can be switched off, and ChatGPT is asked to confirm it in the trusted page
+  await confirm(ivy, 'do=chatgpt-planner-off')
+  const no = (await mcpTool(second.access_token, 'today')).content[0].text
+  assert.match(no, /ChatGPT can't see this person's planner/)
+  assert.match(no, /\/trust\?do=chatgpt-planner/)
+  assert.match((await mcpTool(second.access_token, 'find_in_planner', { query: 'ChatGPT' })).content[0].text, /ChatGPT can't see/)
+
+  // a refresh follows the person's choice: turning planner off is not undone by a new access token
+  const afterOff = await raw('POST', '/oauth/token', new URLSearchParams({ grant_type: 'refresh_token', refresh_token: second.refresh_token, client_id: clientId }).toString(), { 'Content-Type': 'application/x-www-form-urlencoded' })
+  assert.equal(afterOff.status, 200, afterOff.text)
+  const third = JSON.parse(afterOff.text)
+  assert.equal(third.scope, 'extensions')
+  assert.match((await mcpTool(third.access_token, 'today')).content[0].text, /ChatGPT can't see/)
+
+  await confirm(ivy, 'do=chatgpt-remove')
+  assert.equal((await raw('POST', '/mcp', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), { 'Content-Type': 'application/json', Authorization: `Bearer ${third.access_token}` })).status, 401)
+  assert.equal((await ivy('GET', '/api/claude')).body.chatgpt.connected, false)
+})
+
 test('Claude on several machines: each its own connection, full access in one step, the others stay connected', async () => {
   const hel = client()
   await hel('POST', '/api/auth/signup', { email: 'machines-hel@x.test', password: 'pw-machines-1234' }, OWN_IP)

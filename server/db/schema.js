@@ -55,6 +55,43 @@ export const apiTokens = pgTable('api_tokens', {
   lastUsedAt: ts('last_used_at'),
 }, (t) => [uniqueIndex('api_tokens_hash_key').on(t.tokenHash)])
 
+/**
+ * OAuth 2.1 clients for the MCP server (ChatGPT's custom connector, server/mcp-oauth.mjs). ChatGPT registers itself
+ * (dynamic client registration) and then signs a person in; the access token it gets is an ordinary api_tokens row
+ * named 'ChatGPT', so the rest of the server (MCP, Settings, consent) treats it as one more AI app.
+ */
+export const oauthClients = pgTable('oauth_clients', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull().default(''),
+  redirectUris: jsonb('redirect_uris').notNull(),
+  clientSecretHash: text('client_secret_hash'), // null for a public client (PKCE only)
+  createdAt: created(),
+})
+
+/** One authorization code: short-lived, single use, and bound to the client, redirect and PKCE challenge. */
+export const oauthCodes = pgTable('oauth_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  clientId: text('client_id').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  codeChallenge: text('code_challenge').notNull(),
+  scope: text('scope').notNull().default('extensions'),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+  createdAt: created(),
+}, (t) => [index('oauth_codes_user_idx').on(t.userId)])
+
+/** Refresh tokens for that client: hashed, rotated on every use, so a stolen one works at most once. */
+export const oauthRefreshTokens = pgTable('oauth_refresh_tokens', {
+  tokenHash: text('token_hash').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  clientId: text('client_id').notNull(),
+  scope: text('scope').notNull().default('extensions'),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+  createdAt: created(),
+}, (t) => [index('oauth_refresh_tokens_user_idx').on(t.userId)])
+
 export const passwordResets = pgTable('password_resets', {
   tokenHash: text('token_hash').primaryKey(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),

@@ -17,7 +17,8 @@ import { createSignups } from './signups.mjs'
 import { createRegistry } from './registry.mjs'
 import { createVault } from './vault.mjs'
 import { createNet } from './netfetch.mjs'
-import { createConsent, TRUST_HEADERS, CLAUDE_TOKEN, machineOf } from './consent.mjs'
+import { createConsent, TRUST_HEADERS, CLAUDE_TOKEN, machineOf, isClaudeConnection } from './consent.mjs'
+import { createMcpOAuth } from './mcp-oauth.mjs'
 import { createWorkshopLive } from './workshop-live.mjs'
 import { createMcp, staticCheck } from './mcp.mjs'
 import { ENTRY, LIBS, rewriteImports } from '../src/sdk/files.js'
@@ -168,7 +169,8 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
   const secureFor = (req) => cfg.cookieSecure && (!appHost || req.headers.host === appHost)
 
   const live = createWorkshopLive({ db, log })
-  const consent = createConsent({ db, auth, registry, vault, log, secureFor: (req) => secureFor(req), providers: cfg.oauthProviders ?? {}, appUrl: cfg.appUrl, planner, pods, podClient, siteOf, fed, live, checkDraft: staticCheck })
+  const oauth = createMcpOAuth({ db, auth, log, secureFor: (req) => secureFor(req), appUrl: cfg.appUrl })
+  const consent = createConsent({ db, auth, registry, vault, log, secureFor: (req) => secureFor(req), providers: cfg.oauthProviders ?? {}, appUrl: cfg.appUrl, planner, pods, podClient, siteOf, fed, live, oauth, checkDraft: staticCheck })
   /**
    * Record a result under an item of an installed extension's brief (server/ext-results.mjs), as Claude: MCP
    * add_result and the upload links. Repeating it for the same file returns the record made the first time.
@@ -177,8 +179,9 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
     const inst = (await registry.installed(user.id)).find((p) => p.pkg === pkg)
     if (!inst) throw httpError(403, `${pkg} isn't installed`)
     let out
+    const app = req.mcpApp || 'Claude'
     const r = await planner.save(user.id, {
-      device: 'Claude', reason: 'claude',
+      device: app, reason: app.toLowerCase(),
       mutate: (state) => {
         out = addResult(state, { pkg, cfg: inst.brief, spec, file, seen: seenOf(user.id, pkg) })
         rememberRefs(user.id, pkg, treeOf(state, inst.brief), [out.ref]) // the label it was told
@@ -454,10 +457,12 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
         limit(`conn:${uid}`, 120, 60000)
         return send(res, 200, await vault.request(uid, await body(req, 128 * 1024)))
       }
-      case 'GET /api/claude': { // Settings → Claude: the machines connected, and whether each may see the planner (changed only on the trusted page)
-        const planner = await auth.hasTokenScope(uid, CLAUDE_TOKEN, 'planner')
-        const machines = (await auth.listScopedTokens(uid, 'extensions')).map((t) => ({ machine: machineOf(t.name), planner: t.scopes.includes('planner'), createdAt: t.createdAt, lastUsedAt: t.lastUsedAt }))
-        return send(res, 200, { connected: planner !== null, planner: !!planner, machines })
+      case 'GET /api/claude': { // Settings → Claude & AI agents: each Claude machine, and ChatGPT's connection (changed only on the trusted page)
+        const claudePlanner = await auth.hasTokenScope(uid, CLAUDE_TOKEN, 'planner')
+        const machines = (await auth.listScopedTokens(uid, 'extensions'))
+          .filter((t) => isClaudeConnection(t.name))
+          .map((t) => ({ machine: machineOf(t.name), planner: t.scopes.includes('planner'), createdAt: t.createdAt, lastUsedAt: t.lastUsedAt }))
+        return send(res, 200, { connected: claudePlanner !== null, planner: !!claudePlanner, machines, chatgpt: await oauth.status(uid) })
       }
       case 'GET /api/auth/me':
         return send(res, 200, { user: publicUser(user) })
@@ -868,6 +873,8 @@ ${[...COMPARE].filter(([p]) => !DRAFTS.has(p)).map(([p, d]) => `<url><loc>${site
     const url = new URL(req.url, 'http://localhost')
     try {
       if (url.pathname.startsWith('/api/')) return await api(req, res, url)
+      // OAuth 2.1 for ChatGPT's MCP connector (server/mcp-oauth.mjs): metadata, registration, consent, tokens
+      if (await oauth.handle(req, res, url, { send, readRaw, consent })) return
       if (url.pathname === '/mcp') return await mcp.handle(req, res, { send, readBody })
       // the trusted page (server/consent.mjs): consent, keys and passwords, never inside the console
       // ActivityPub (server/federation.mjs): WebFinger, actors, inboxes and shared records

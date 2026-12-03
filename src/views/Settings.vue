@@ -15,11 +15,15 @@ import { useRoute } from 'vue-router'
 import PluginSlot from '../components/PluginSlot.vue'
 import { api, trustUrl } from '../sdk/client.js'
 
-/* ── Claude: planner access is its own permission, switched on the trusted page (server/consent.mjs) ── */
-const claude = ref({ connected: false, planner: false, machines: [] })
+/* ── Claude & AI agents: planner access is its own permission, switched on the trusted page (server/consent.mjs) ── */
+const claude = ref({ connected: false, planner: false, machines: [], chatgpt: { connected: false, planner: false } })
 // Claude on each machine has its own connection; changes are confirmed on the trusted page
 const claudeLink = (on, machine = '') => trustUrl(on ? 'claude-planner' : 'claude-planner-off', machine ? { machine } : {}, '/app#/settings?claude=1')
 const claudeRemove = (machine = '') => trustUrl('claude-remove', machine ? { machine } : {}, '/app#/settings?claude=1')
+// ChatGPT connects over OAuth from its own connector screen (server/mcp-oauth.mjs); planner access and disconnect are here
+const chatgptLink = (on) => trustUrl(on ? 'chatgpt-planner' : 'chatgpt-planner-off', {}, '/app#/settings?claude=1')
+const chatgptRemove = () => trustUrl('chatgpt-remove', {}, '/app#/settings?claude=1')
+const mcpUrl = computed(() => `${window.location.origin}/mcp`)
 const newMachine = ref('')
 const machineTaken = computed(() => claude.value.machines?.some((m) => m.machine.toLowerCase() === newMachine.value.trim().toLowerCase()))
 const connectLink = computed(() => trustUrl('claude', { machine: newMachine.value.trim() }, '/app#/settings?claude=1'))
@@ -30,7 +34,7 @@ const usedAgo = (at) => {
   return h < 1 ? 'used in the last hour' : h < 48 ? `used ${Math.round(h)}h ago` : `used ${Math.round(h / 24)}d ago`
 }
 // on a fresh load the account arrives after mount: fetch once it's known
-const loadClaude = async () => { try { claude.value = { machines: [], ...(await api('GET', '/api/claude')) } } catch { /* older server, or offline */ } }
+const loadClaude = async () => { try { claude.value = { machines: [], chatgpt: { connected: false, planner: false }, ...(await api('GET', '/api/claude')) } } catch { /* older server, or offline */ } }
 watch(() => auth.user?.id, (id) => { if (id) loadClaude() }, { immediate: true })
 onMounted(() => { if (route.query.claude) setTimeout(() => document.getElementById('claude')?.scrollIntoView({ block: 'start' }), 300) })
 
@@ -207,7 +211,7 @@ function toggleBoDay(b, i) {
     <section v-if="auth.user" id="claude" class="panel">
       <div class="panel-h"><span class="icon sm">smart_toy</span><h2>Claude &amp; AI agents</h2><span class="spacer"></span><span class="tiny muted">Life Console MCP</span></div>
       <div class="panel-b col">
-        <p class="small muted claude-intro">Let Claude Code (or any app that speaks MCP) use your Life Console: today's plan, tasks, deadlines and plans, your extensions and what they keep, like research projects and experiments. Connect each machine once.</p>
+        <p class="small muted claude-intro">Let Claude Code or ChatGPT (or any app that speaks MCP) use your Life Console: today's plan, tasks, deadlines and plans, your extensions and what they keep, like research projects and experiments. Connect each Claude machine once; ChatGPT connects from its own connector screen.</p>
         <div v-for="m in claude.machines" :key="m.machine || '-'" class="row claude-m">
           <span class="icon sm muted">computer</span>
           <div class="grow">
@@ -222,6 +226,22 @@ function toggleBoDay(b, i) {
           <a class="btn primary" :class="{ disabled: !newMachine.trim() }" :aria-disabled="!newMachine.trim()" :href="newMachine.trim() ? connectLink : undefined"><span class="icon sm">terminal</span>{{ machineTaken ? 'Reconnect it' : 'Get the command' }}</a>
         </form>
         <p class="tiny muted">The next page confirms and shows a <code>claude mcp add …</code> command with a token for that machine, once. Paste it into a terminal there and restart Claude Code. {{ machineTaken ? 'Reconnecting replaces that machine\'s old token.' : 'Other machines stay connected.' }}</p>
+        <div class="row claude-m chatgpt">
+          <span class="icon sm muted">forum</span>
+          <div class="grow">
+            <b>ChatGPT</b>
+            <div class="tiny muted">{{ claude.chatgpt?.connected ? `${claude.chatgpt.planner ? 'Planner and extensions' : 'Extension workshop only'} · ${usedAgo(claude.chatgpt.lastUsedAt)}` : 'Not connected · add Life Console as a custom connector in ChatGPT' }}</div>
+          </div>
+          <template v-if="claude.chatgpt?.connected">
+            <a class="btn sm" :href="chatgptLink(!claude.chatgpt.planner)" :title="claude.chatgpt.planner ? 'ChatGPT keeps the workshop but stops seeing your planner' : 'Let ChatGPT read and change your planner'">{{ claude.chatgpt.planner ? 'Planner off' : 'Planner on' }}</a>
+            <a class="btn sm danger-ghost" :href="chatgptRemove()" title="Disconnect ChatGPT">Disconnect</a>
+          </template>
+          <a v-else class="btn primary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener"><span class="icon sm">open_in_new</span>Open ChatGPT</a>
+        </div>
+        <div v-if="!claude.chatgpt?.connected" class="chatgpt-help">
+          <p class="tiny muted">In ChatGPT: <b>Plugins → + → Add custom MCP server</b>. Server URL <code class="mono">{{ mcpUrl }}</code>, authentication <b>OAuth</b>. Then sign in here and confirm. ChatGPT keeps its tools in the workspace; if it asks, approve them once.</p>
+          <div class="row"><button class="btn sm" @click="copy(mcpUrl)"><span class="icon sm">content_copy</span>Copy server URL</button></div>
+        </div>
       </div>
     </section>
     <section v-if="auth.user" class="panel">
@@ -596,5 +616,7 @@ function toggleBoDay(b, i) {
 .claude-intro { margin: 0 0 4px; }
 .claude-m { gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
 .claude-add { gap: 8px; margin-top: 6px; }
+.claude-m.chatgpt { margin-top: 8px; }
+.chatgpt-help { padding: 2px 0 4px 34px; }
 .btn.disabled { opacity: .5; pointer-events: none; }
 </style>
