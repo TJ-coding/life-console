@@ -1054,6 +1054,25 @@ test('Settings → Claude: shows whether Claude is connected and may see the pla
   assert.equal((await gus('POST', '/api/claude', {})).status, 404, 'no way to switch it outside the trusted page')
 })
 
+test('OAuth consent lets the browser follow the code back to a local app on its loopback port', async () => {
+  const c = client()
+  await c('POST', '/api/auth/signup', { email: 'codex-loopback@x.test', password: 'pw-codex-1234' }, { 'X-Forwarded-For': '10.9.9.22' })
+  const redirect = 'http://127.0.0.1:53681/callback/lisQzXLtWYy_'
+  const reg = await raw('POST', '/oauth/register', JSON.stringify({ client_name: 'Codex', redirect_uris: [redirect] }), { 'Content-Type': 'application/json' })
+  assert.equal(reg.status, 201)
+  const clientId = JSON.parse(reg.text).client_id
+  const challenge = crypto.createHash('sha256').update('verifier-123').digest('base64url')
+  const authorize = `/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirect)}&response_type=code&state=st-2&code_challenge=${challenge}&code_challenge_method=S256`
+  const page = await c('GET', authorize, undefined, NAV)
+  assert.equal(page.status, 200, page.text.slice(0, 200))
+  // Chrome and Safari check form-action again on the redirect: without the loopback origin the tab silently stays here
+  assert.match(page.headers.get('content-security-policy'), /form-action 'self' http:\/\/127\.0\.0\.1:53681/)
+  const done = await c('POST', '/trust', new URLSearchParams({ nonce: nonceOf(page.text), do: 'chatgpt', decision: 'yes' }).toString(), NAV)
+  assert.equal(done.status, 303)
+  assert.match(done.headers.get('content-security-policy'), /form-action 'self' http:\/\/127\.0\.0\.1:53681/)
+  assert.match(done.headers.get('location'), /^http:\/\/127\.0\.0\.1:53681\/callback\/lisQzXLtWYy_\?code=lcoa_/)
+})
+
 test('ChatGPT connects over OAuth: registration, consent, PKCE, planner access, refresh and disconnect', async () => {
   const ivy = client()
   await ivy('POST', '/api/auth/signup', { email: 'chatgpt-ivy@x.test', password: 'pw-chatgpt-1234' }, { 'X-Forwarded-For': '10.9.9.21' })
@@ -1082,9 +1101,12 @@ test('ChatGPT connects over OAuth: registration, consent, PKCE, planner access, 
   const page = await ivy('GET', authorize, undefined, NAV)
   assert.match(page.text, /Connect ChatGPT to Life Console/)
   assert.match(page.text, /name="planner" value="1" checked/)
+  // the browser follows the form's redirect to ChatGPT only if form-action names it
+  assert.match(page.headers.get('content-security-policy'), /form-action 'self' https:\/\/chatgpt\.com/)
   const nonce = nonceOf(page.text)
   const done = await ivy('POST', '/trust', new URLSearchParams({ nonce, do: 'chatgpt', decision: 'yes', planner: '1' }).toString(), NAV)
   assert.equal(done.status, 303)
+  assert.match(done.headers.get('content-security-policy'), /form-action 'self' https:\/\/chatgpt\.com/)
   const back = new URL(done.headers.get('location'))
   assert.equal(back.origin + back.pathname, redirect)
   assert.equal(back.searchParams.get('state'), 'st-1')

@@ -38,6 +38,13 @@ export const TRUST_HEADERS = {
 }
 /** A real top-level page load or form post (not fetch, not a frame). Browsers without Fetch Metadata are refused. */
 export const isDocumentNavigation = (req) => req.headers['sec-fetch-dest'] === 'document' && req.headers['sec-fetch-mode'] === 'navigate'
+/** CSP for a page whose form POST answers with a redirect to `uri` (an OAuth client's callback, a provider's site).
+ *  form-action also applies to the redirect, so it must name that origin or the browser stops at the redirect and
+ *  the app never receives its code. */
+const formActionCsp = (uri) => {
+  try { return TRUST_HEADERS['Content-Security-Policy'].replace("form-action 'self'", `form-action 'self' ${new URL(uri).origin}`) }
+  catch { return TRUST_HEADERS['Content-Security-Policy'] }
+}
 
 const KINDS = {
   'enable-plugins': { title: 'Turn on Public plugins', danger: true },
@@ -290,12 +297,15 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
       codeChallenge: p.codeChallenge, resource: p.resource ?? '', back: `${appPath}#/settings?claude=1`,
     }
     const nonce = await newNonce(who.user.id, action)
-    return page(KINDS.chatgpt.title, `<h1>Connect ChatGPT to Life Console</h1>
+    const out = page(KINDS.chatgpt.title, `<h1>Connect ChatGPT to Life Console</h1>
 <p><b>${esc(client.name || 'ChatGPT')}</b> wants to use Life Console over MCP. ChatGPT can work in your extension workshop and manage your extensions; installing, updating or switching one on still asks you here.</p>
 <form method="post" action="/trust"><input type="hidden" name="nonce" value="${nonce}"><input type="hidden" name="do" value="chatgpt">
 <label class="check"><input type="checkbox" name="planner" value="1" checked> Also let it read and change my planner: tasks, time blocks, deadlines, plans, and what extensions keep (like research projects). It sends what it reads to OpenAI, or whichever AI the app uses. It can add and change, never delete planner records.</label>
 <div class="row"><button class="yes danger" type="submit" name="decision" value="yes">Connect</button><a class="btn" href="${appPath}">Cancel</a></div></form>
 <p class="muted" style="margin-top:14px;font-size:13px">Signed in as ${esc(who.user.email)}. You can disconnect ChatGPT or change planner access any time in Settings.</p>`)
+    // the form's reply is a redirect to the app that asked (chatgpt.com, or a local app's loopback): allow it
+    out.headers = { 'Content-Security-Policy': formActionCsp(p.redirectUri) }
+    return out
   }
 
   async function get(req, res, url) {
@@ -319,7 +329,7 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
 <form method="post" action="/trust"><input type="hidden" name="nonce" value="${nonce}"><input type="hidden" name="do" value="${esc(d.kind)}">${d.fields}
 <div class="row"><button class="yes${d.k.danger ? ' danger' : ''}" type="submit" name="decision" value="yes">${d.kind === 'install' ? 'Install' : d.kind === 'connect' ? 'Continue' : 'Confirm'}</button><a class="btn" href="${esc(backTo)}">Cancel</a></div></form>
 <p class="muted" style="margin-top:14px;font-size:13px">Signed in as ${esc(user.email)}</p>`)
-    if (d.formAction) html.headers = { 'Content-Security-Policy': TRUST_HEADERS['Content-Security-Policy'].replace("form-action 'self'", `form-action 'self' ${d.formAction}`) }
+    if (d.formAction) html.headers = { 'Content-Security-Policy': formActionCsp(d.formAction) }
     return html
   }
 
@@ -491,7 +501,7 @@ ${action.site ? '' : '<label for="s">Site</label><input id="s" type="text" name=
     if (form.get('decision') !== 'yes') return { status: 303, html: '', headers: { Location: backTo } }
     try {
       const r = await run(who, row.action, form, req)
-      if (r.redirect) return { status: 303, html: '', headers: { Location: r.redirect } }
+      if (r.redirect) return { status: 303, html: '', headers: { Location: r.redirect, 'Content-Security-Policy': formActionCsp(r.redirect) } }
       const extra = r.command ? `<label for="cmd">Claude Code</label><textarea id="cmd" readonly rows="4" style="width:100%;padding:9px 10px;border-radius:2px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:13px ui-monospace,Menlo,monospace;resize:vertical">${esc(r.command)}</textarea><details><summary class="muted">Another app</summary><p class="muted">Add an MCP server at <code>${esc(r.url)}</code> (HTTP) with the header <code>Authorization: Bearer …</code> and this token:</p><input type="text" readonly value="${esc(r.token)}"></details><p class="muted">It's shown once.</p>` : r.token ? `<label>Token</label><input type="text" readonly value="${esc(r.token)}"><div class="row"><a class="btn" href="lifeconsole-now://connect?server=${encodeURIComponent(`${req.headers['x-forwarded-proto'] ?? 'http'}://${req.headers.host}`)}&token=${encodeURIComponent(r.token)}">Open in the Mac app</a></div>` : ''
       if (!r.token && !r.deleted) return { status: 303, html: '', headers: { Location: withQuery(backTo, { notice: r.msg, forget: r.forget, added: r.added }) } }
       const next = r.deleted ? '/' : backTo
