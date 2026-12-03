@@ -5,7 +5,7 @@ import DurationInput from './DurationInput.vue'
 import LinkTrail from './LinkTrail.vue'
 import DateInput from './DateInput.vue'
 import { computed, ref } from 'vue'
-import { ui, state, findTodo, deleteTodoUndo, unscheduleTodo, todayISO, tickTodo, updateTodo, linkType, linkLabel, splitSiblings, partLabel, mergePartsUndo, wd, fmtSlash, toast, childrenOf, isContainer, sendToNextDay, budgetLeft, subCount, addSubtask, parseQuick, pomo } from '../store'
+import { ui, state, findTodo, deleteTodoUndo, unscheduleTodo, todayISO, tickTodo, updateTodo, linkType, linkLabel, splitSiblings, partLabel, mergePartsUndo, wd, fmtSlash, toast, childrenOf, isContainer, sendToNextDay, budgetLeft, subCount, addSubtask, parseQuick, pomo, archiveTodo } from '../store'
 import Chip from './Chip.vue'
 import PluginSlot from './PluginSlot.vue'
 
@@ -204,6 +204,7 @@ const dayName = computed(() => {
       </div>
       <footer class="df">
         <button class="btn primary grow" @click="tickTodo(t.id)"><span class="icon sm">done_all</span>{{ t.done ? 'Reopen' : 'Mark completed' }} <span class="kbd">X</span></button>
+        <button class="btn" title="Archive: shelve it off every list and the schedule; restore it from Todos → Archived (E)" @click="archiveTodo(t.id)"><span class="icon sm">archive</span>Archive</button>
         <button class="btn danger-ghost" title="Delete this task (undo in the toast)" @click="remove"><span class="icon sm">delete</span>Delete</button>
       </footer>
       <PluginSlot name="todo.panel" :data="{ todo: t.id }" />
