@@ -119,6 +119,17 @@ export const STYLES = `
 .lab .subwrap { display: flex; flex-direction: column; margin-top: 4px; }
 .lab .q.subq { border-left-width: 2px; }
 .lab .q.subq .nm { font-size: 13px; }
+.lab .qadd { margin-left: auto; flex: none; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 2px; background: var(--surface); color: var(--accent); font: 600 15px/1 var(--mono, monospace); cursor: pointer; opacity: 0; transition: opacity .12s; padding: 0; }
+.lab .node:hover > .r > .qadd, .lab .node.sel > .r > .qadd, .lab .node:focus-within > .r > .qadd { opacity: 1; }
+.lab .qadd:hover, .lab .qadd:focus-visible { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+@media (hover: none) { .lab .qadd { opacity: 1; } }
+.lab .qmenu { margin-left: auto; flex: none; display: inline-flex; border: 1px solid var(--accent); border-radius: 2px; overflow: hidden; }
+.lab .qmenu button { border: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; padding: 3px 8px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.lab .qmenu button + button { border-left: 1px solid var(--border); }
+.lab .qmenu button:hover, .lab .qmenu button:focus-visible { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); outline: none; }
+.lab .qmenu kbd { font: 10px var(--mono, monospace); color: var(--muted); border: 1px solid var(--border); border-radius: 2px; padding: 0 3px; }
+.lab .node:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lab .addx { opacity: .75; }
 .lab .wait-on { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .lab .prov { font-size: 11.5px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; word-break: break-all; }
 .lab .prov code { font-family: var(--mono, monospace); font-size: 11px; }
@@ -209,7 +220,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const extOf = (e) => (e.rows ? 'TABLE' : (String(e.name).split('.').pop() || 'file').toUpperCase())
   const toTsv = (rows) => rows.map((r) => r.join('\t')).join('\n')
   const root = el.getRootNode()
-  const ui = { sel: null, reveal: new Set(), draft: null, showEv: true, more: false, newProject: false, addingX: null }
+  const ui = { sel: null, reveal: new Set(), draft: null, showEv: true, more: false, newProject: false, addingX: null, addingSub: null, menu: null }
   const byId = (type, id) => (id ? lc.data.list(type).find((r) => r.id === id) ?? null : null)
   const rec = (ref) => (ref ? lc.data.get(ref) : null)
   const projects = () => m.projects()
@@ -277,7 +288,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const d = isOpen(x) ? due(x.due) : null
       const evs = ui.showEv ? m.evidence(x.ref) : []
       const also = m.alsoFor(x)
-      return `<div class="node x st-${esc(x.status)}${ui.sel === x.ref ? ' sel' : ''}" data-sel="${esc(x.ref)}">
+      return `<div class="node x st-${esc(x.status)}${ui.sel === x.ref ? ' sel' : ''}" data-sel="${esc(x.ref)}" tabindex="0">
         <div class="r"><span class="mono no">${no.get(x.ref)}</span><span class="nm">${esc(x.title)}</span>${outcome(x)}</div>
         <div class="r">${xStatus(x)}${x.status === 'waiting' && x.waitingOn ? `<span class="tiny lc-muted wait-on" title="Waiting on">${esc(x.waitingOn)}</span>` : ''}<span class="spacer"></span>${d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : ''}</div>
         ${also.length ? `<div class="tiny lc-muted mono">also ${also.map((r) => esc(no.get(r) ?? '')).join(', ')}</div>` : ''}
@@ -285,17 +296,25 @@ export function mountPage(el, lc, { query = {} } = {}) {
       </div>`
     }
     /** Experiments from other questions that also answer this one: a pointer, not a copy. */
-    const alsoNodes = (q) => m.alsoExperiments(q.ref).map((x) => `<div class="node x also st-${esc(x.status)}" data-sel="${esc(x.ref)}" title="Under ${esc(no.get(m.parentRef(x)) ?? '')}; also answers this question">
+    const alsoNodes = (q) => m.alsoExperiments(q.ref).map((x) => `<div class="node x also st-${esc(x.status)}" data-sel="${esc(x.ref)}" tabindex="0" title="Under ${esc(no.get(m.parentRef(x)) ?? '')}; also answers this question">
         <div class="r"><span class="mono no">↳ ${no.get(x.ref) ?? ''}</span><span class="nm">${esc(x.title)}</span>${outcome(x)}</div></div>`).join('')
-    const addX = (q) => (ui.addingX === q.ref
-      ? `<input class="ghost addx-in" data-add="experiment" data-ref="${esc(q.ref)}" placeholder="Experiment name… (Enter)" aria-label="New experiment">`
-      : `<button class="addx" data-act="add-x" data-ref="${esc(q.ref)}">+ EX</button>`)
+    // Adding is done from the question's own "+" (or E / S with it selected); the name box opens where the new
+    // item will appear. A question with nothing under it keeps one faint prompt, so a new question says what's next.
+    const newX = (q) => (ui.addingX === q.ref ? `<input class="ghost addx-in" data-add="experiment" data-ref="${esc(q.ref)}" placeholder="Experiment name… (Enter · Esc)" aria-label="New experiment under ${esc(no.get(q.ref))}">` : '')
+    const newSub = (q) => (ui.addingSub === q.ref ? `<input class="ghost addx-in" data-add="question" data-ref="${esc(q.ref)}" placeholder="Sub-question… (Enter · Esc)" aria-label="New sub-question under ${esc(no.get(q.ref))}">` : '')
+    const empty = (q, sub) => (ui.addingX !== q.ref && ui.addingSub !== q.ref && !m.experiments(q.ref).length && (sub || !m.subQuestions(q.ref).length)
+      ? `<button class="addx" data-act="add-x" data-ref="${esc(q.ref)}">+ Experiment</button>` : '')
+    const addMenu = (q, sub) => {
+      if (sub) return `<button class="qadd" data-act="add-x" data-ref="${esc(q.ref)}" title="Add an experiment (E)" aria-label="Add an experiment to ${esc(no.get(q.ref))}">+</button>`
+      if (ui.menu !== q.ref) return `<button class="qadd" data-act="menu" data-ref="${esc(q.ref)}" title="Add an experiment (E) or a sub-question (S)" aria-label="Add to ${esc(no.get(q.ref))}" aria-haspopup="menu">+</button>`
+      return `<span class="qmenu" role="menu"><button role="menuitem" data-act="add-x" data-ref="${esc(q.ref)}">Experiment <kbd>E</kbd></button><button role="menuitem" data-act="add-sub" data-ref="${esc(q.ref)}">Sub-question <kbd>S</kbd></button></span>`
+    }
     const qNode = (q, sub = false) => {
       const gl = questionGlance(m, q)
       const ev = m.supporting(q.ref)
       const warn = gl.needsEvidence || gl.openSubs
-      return `<div class="node q${sub ? ' subq' : ''} st-${esc(q.status)}${warn ? ' warn' : ''}${ui.sel === q.ref ? ' sel' : ''}" data-sel="${esc(q.ref)}">
-          <div class="r"><span class="mono no">${no.get(q.ref)}</span><span class="nm">${esc(q.title)}</span></div>
+      return `<div class="node q${sub ? ' subq' : ''} st-${esc(q.status)}${warn ? ' warn' : ''}${ui.sel === q.ref ? ' sel' : ''}${ui.menu === q.ref ? ' menu-open' : ''}" data-sel="${esc(q.ref)}" tabindex="0">
+          <div class="r"><span class="mono no">${no.get(q.ref)}</span><span class="nm">${esc(q.title)}</span>${addMenu(q, sub)}</div>
           <div class="r tiny mono"><span class="${warn ? 'lc-warn' : q.status === 'answered' ? 'lc-ok' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : gl.openSubs ? '! sub-question open' : `${Q_GLYPH[q.status] ?? ''} ${esc(Q_STATUS[q.status] ?? q.status).toLowerCase()}`}</span><span class="spacer"></span>${gl.subs ? `<span class="lc-muted" title="Sub-questions answered">${gl.subsAnswered}/${gl.subs} sub</span>` : ''}${ev.length ? `<span class="lc-muted">${icon('image', 'sm')}${ev.length}</span>` : ''}</div>
         </div>`
     }
@@ -305,12 +324,11 @@ export function mountPage(el, lc, { query = {} } = {}) {
         ${qNode(q)}
         <div class="kids">
           ${m.experiments(q.ref).map(xNode).join('')}
+          ${newX(q)}
           ${alsoNodes(q)}
-          ${addX(q)}
-          ${subs.map((sq) => `<div class="subwrap">${qNode(sq, true)}<div class="kids">${m.experiments(sq.ref).map(xNode).join('')}${alsoNodes(sq)}${addX(sq)}</div></div>`).join('')}
-          ${ui.addingSub === q.ref
-            ? `<input class="ghost addx-in" data-add="question" data-ref="${esc(q.ref)}" placeholder="Sub-question… (Enter)" aria-label="New sub-question">`
-            : `<button class="addx" data-act="add-sub" data-ref="${esc(q.ref)}">+ Sub-question</button>`}
+          ${empty(q, false)}
+          ${subs.map((sq) => `<div class="subwrap">${qNode(sq, true)}<div class="kids">${m.experiments(sq.ref).map(xNode).join('')}${newX(sq)}${alsoNodes(sq)}${empty(sq, true)}</div></div>`).join('')}
+          ${newSub(q)}
         </div>
       </div>`
     }).join('')
@@ -614,16 +632,17 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const t = e.target.closest('[data-go],[data-act],[data-sel],[data-reveal]')
     if (!t || !el.contains(t)) return
     if (t.dataset.go) { e.preventDefault(); lc.ui.navigate(t.dataset.go); return }
-    if (t.dataset.sel) { ui.sel = ui.sel === t.dataset.sel && t.classList.contains('node') ? null : t.dataset.sel; ui.draft = null; render(); return }
+    if (t.dataset.sel) { ui.sel = ui.sel === t.dataset.sel && t.classList.contains('node') ? null : t.dataset.sel; ui.draft = null; ui.menu = null; render(); if (ui.sel) focusSoon(`.canvas .node[data-sel="${CSS.escape(ui.sel)}"]`); return }
     if (t.dataset.reveal) { const r = rec(t.dataset.ref); ui.reveal.add(`${r.id}:${t.dataset.reveal}`); render(); focusSoon(`[data-field="${t.dataset.reveal}"][data-ref="${CSS.escape(r.ref)}"]`); return }
     const act = t.dataset.act
     const r = rec(t.dataset.ref)
     try {
       if (act === 'new-project') { ui.newProject = true; render(); focusSoon('[data-add="project"]') }
       else if (act === 'add-q') { ui.addingQ = true; render(); focusSoon('.canvas [data-add="question"]') }
-      else if (act === 'add-sub') { ui.addingSub = t.dataset.ref; render(); focusSoon(`[data-add="question"][data-ref="${CSS.escape(t.dataset.ref)}"]`) }
+      else if (act === 'menu') { ui.menu = ui.menu === t.dataset.ref ? null : t.dataset.ref; render(); focusSoon('.qmenu button') }
+      else if (act === 'add-sub') startAdd('sub', t.dataset.ref)
       else if (act === 'also' && r) { m.toggleAlso(r, t.dataset.q); render() }
-      else if (act === 'add-x') { ui.addingX = t.dataset.ref; render(); focusSoon(`[data-add="experiment"][data-ref="${CSS.escape(t.dataset.ref)}"]`) }
+      else if (act === 'add-x') startAdd('x', t.dataset.ref)
       else if (act === 'toggle-ev') { ui.showEv = !ui.showEv; render() }
       else if (act === 'more') { ui.more = !ui.more; render() }
       else if (act === 'close') { ui.sel = null; render() }
@@ -646,10 +665,46 @@ export function mountPage(el, lc, { query = {} } = {}) {
       }
     } catch (err) { fail(err) }
   }
+  /** Open the name box for a new experiment ('x') or sub-question ('sub') under a question, where it will appear. */
+  function startAdd(kind, ref) {
+    const q = rec(ref)
+    if (!q) return
+    if (kind === 'sub' && m.isSub(q)) kind = 'x' // one level deep: under a sub-question, + means an experiment
+    ui.menu = null; ui.addingX = kind === 'x' ? ref : null; ui.addingSub = kind === 'sub' ? ref : null
+    render()
+    focusSoon(`.canvas [data-add="${kind === 'x' ? 'experiment' : 'question'}"][data-ref="${CSS.escape(ref)}"]`)
+  }
+  /** Back to the card the person was on (after Esc or adding), so the keys keep working. */
+  const focusCard = (ref) => { if (ref) focusSoon(`.canvas .node[data-sel="${CSS.escape(ref)}"]`) }
   const onKey = (e) => {
     const t = e.target
     if (e.key === 'Escape' && ui.draft) { ui.draft = null; render(); return }
-    if (e.key === 'Escape') { if (ui.addingX || ui.addingQ || ui.addingSub || ui.newProject) { ui.addingX = null; ui.addingQ = false; ui.addingSub = null; ui.newProject = false; render(); return } if (ui.sel) { ui.sel = null; render(); return } }
+    if (e.key === 'Escape') {
+      const back = ui.addingX ?? ui.addingSub ?? ui.menu
+      if (ui.addingX || ui.addingQ || ui.addingSub || ui.newProject || ui.menu) { e.preventDefault(); ui.addingX = null; ui.addingQ = false; ui.addingSub = null; ui.newProject = false; ui.menu = null; render(); focusCard(back); return }
+      if (ui.sel) { ui.sel = null; render(); return }
+    }
+    // on a card of the map: E adds an experiment, S a sub-question; arrows move between cards
+    const card = t.classList?.contains('node') && t.closest?.('.canvas') ? t : null
+    if (card && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const r = rec(card.dataset.sel)
+      const k = e.key.toLowerCase()
+      if (r?.type === T.question && (k === 'e' || k === 's')) { e.preventDefault(); ui.sel = r.ref; startAdd(k === 'e' ? 'x' : 'sub', r.ref); return }
+      if (['arrowdown', 'arrowup', 'arrowleft', 'arrowright'].includes(k)) {
+        const cards = [...el.querySelectorAll('.canvas .node[data-sel]:not(.proj)')]
+        const i = cards.indexOf(card)
+        let next = null
+        if (k === 'arrowdown' || k === 'arrowup') next = cards[i + (k === 'arrowdown' ? 1 : -1)]
+        else {
+          // left / right: the neighbouring column's question
+          const cols = [...el.querySelectorAll('.canvas .cols > .col')]
+          const c = cols.indexOf(card.closest('.col'))
+          next = cols[c + (k === 'arrowright' ? 1 : -1)]?.querySelector('.node[data-sel]')
+        }
+        if (next) { e.preventDefault(); ui.sel = next.dataset.sel; ui.menu = null; render(); focusCard(ui.sel) }
+        return
+      }
+    }
     if (e.key !== 'Enter' || e.isComposing) return
     if (!t.dataset?.add) { if (t.dataset?.sel && t.classList.contains('node')) { ui.sel = t.dataset.sel; render() } return }
     if (t.tagName === 'TEXTAREA' && e.shiftKey) return
@@ -665,8 +720,9 @@ export function mountPage(el, lc, { query = {} } = {}) {
         ui.addingQ = false; ui.addingSub = null
         if (fromPanel) { render(); focusSoon('.side [data-add="question"]'); return } // keep adding sub-questions
         ui.sel = q.ref
+        render(); focusCard(q.ref); return
       }
-      if (kind === 'experiment') { const x = m.addExperiment(t.dataset.ref, v); ui.addingX = null; ui.sel = x.ref }
+      if (kind === 'experiment') { const x = m.addExperiment(t.dataset.ref, v); ui.addingX = null; ui.sel = x.ref; render(); focusCard(x.ref); return }
       if (kind === 'log') m.addLog(rec(t.dataset.ref), v)
       if (kind === 'todo') { m.addTodo(rec(t.dataset.ref), v); lc.ui.toast('Added to your todos') }
       render()
