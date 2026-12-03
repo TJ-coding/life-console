@@ -83,13 +83,14 @@ export function autoUpdateHold(cur, next) {
   if (cur.pulled) return 'the version you have was pulled from the registry'
   const a = cur.manifest?.says ?? {}, b = next.manifest?.says ?? {}
   const added = (key) => (b[key] ?? []).filter((x) => !(a[key] ?? []).includes(x))
-  const sites = added('internet'), accounts = added('connections'), replaces = added('replaces')
+  const sites = added('internet'), accounts = added('connections'), replaces = added('replaces'), reads = added('reads')
   const was = new Set((cur.checks?.warnings ?? []).map((w) => w.id))
   const warns = (next.checks?.warnings ?? []).filter((w) => !was.has(w.id))
   const why = [
     sites.length && `it now talks to ${sites.join(', ')}`,
     accounts.length && `it now uses your ${accounts.join(', ')} account${accounts.length === 1 ? '' : 's'}`,
     replaces.length && `it now replaces ${replaces.join(', ')}`,
+    reads.length && `it now reads ${reads.join(', ')}`,
     warns.length && `new check warnings: ${warns.map((w) => w.msg).join('; ')}`,
   ].filter(Boolean)
   return why.join('; ')
@@ -234,7 +235,7 @@ export function createRegistry(db, { log = () => {}, upstream = '', fetchImpl = 
     const m = b.manifest && typeof b.manifest === 'object' ? b.manifest : {}
     const manifest = {
       title: clip(m.title || name.split('/')[1], 80), description: clip(m.description, 400), icon: clip(m.icon || 'extension', 40), sdk: m.sdk ?? 1,
-      says: { internet: (m.says?.internet ?? []).slice(0, 20).map((h) => clip(h, 100).toLowerCase()), connections: (m.says?.connections ?? []).slice(0, 10).map((c) => clip(c, 40)), replaces: (m.replaces ?? m.says?.replaces ?? []).slice(0, 10).map((r) => clip(r, 40)) },
+      says: { internet: (m.says?.internet ?? []).slice(0, 20).map((h) => clip(h, 100).toLowerCase()), connections: (m.says?.connections ?? []).slice(0, 10).map((c) => clip(c, 40)), replaces: (m.replaces ?? m.says?.replaces ?? []).slice(0, 10).map((r) => clip(r, 40)), ...(Array.isArray(m.says?.reads) && m.says.reads.length ? { reads: [...new Set(m.says.reads.map((r) => clip(r, 80).toLowerCase()).filter((r) => /^[a-z0-9-]+\/[a-z0-9-]+$/.test(r)))].slice(0, 10) } : {}) },
       // where it shows up (from the workshop's preview; shown at install, so people know where to look)
       // a note for AI agents that edit its records over MCP: its types, fields and links (shown by extension_data)
       ...(m.agents ? { agents: clip(String(m.agents), 6000) } : {}),

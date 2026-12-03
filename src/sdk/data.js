@@ -11,6 +11,10 @@
 //
 // Rules: a plugin may create core records (anything with a time belongs on the planner) and its own records;
 // on core records it may only change its own fields, under x.<namespace>; it may only delete what it created.
+// Another extension's records it may only see (and link to) when its manifest declares that extension in
+// `says.reads` (shown at install; `readsOf`): never change them. A link to one keeps a pin of it (stale when it
+// changes), and deleting a record another extension links to keeps that link, marked broken (src/sdk/xlinks.js).
+import { isForeignType, nsOfType, pinOf, brokenOf, survivorOf } from './xlinks.js'
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)))
@@ -45,8 +49,10 @@ function nextId(arr, store) {
  *   getState(): the document (a plain object, or the reactive state)
  *   taxonomy: from vocabulary.js buildTaxonomy()
  *   now(): ISO time; emit(event, payload): event sink; nsOf(pluginId): the plugin's vocabulary namespace
+ *   readsOf(pluginId): the namespaces of other extensions it declared it reads (an array or Set); without
+ *   readsOf (tests, the workshop preview) nothing is held back
  */
-export function createDataDoor({ getState, taxonomy: taxonomyIn, now = () => new Date().toISOString(), emit = () => {}, nsOf = (id) => String(id).split('/').pop() }) {
+export function createDataDoor({ getState, taxonomy: taxonomyIn, now = () => new Date().toISOString(), emit = () => {}, nsOf = (id) => String(id).split('/').pop(), readsOf = null }) {
   // the taxonomy, or a function returning the current one (it changes as plugins are installed)
   const tax = () => (typeof taxonomyIn === 'function' ? taxonomyIn() : taxonomyIn)
   const activity = []
@@ -109,13 +115,18 @@ export function createDataDoor({ getState, taxonomy: taxonomyIn, now = () => new
   function as(by) {
     const ns = nsOf(by)
     const core = isCore(by)
+    /** May it see records of this type? Its own, core and common always; another extension's only if declared. */
+    const canSee = (type) => core || !readsOf || !isForeignType(type, ns) || new Set(readsOf(by) ?? []).has(nsOfType(type))
+    const seeOrThrow = (type) => { if (!canSee(type)) throw new DataError(`${by} can't see ${type} records: add ${nsOfType(type)}'s package to says.reads in its manifest (the person sees it at install)`, 'forbidden') }
 
     function list(type, { where, linkedTo, from, to, limit = LIMITS.listMax } = {}) {
       const s = doc()
       const t = tax().canonical(type)
       if (!tax().types[t]) throw new DataError(`unknown type ${type}`)
+      seeOrThrow(t)
       const store = tax().storeOf(t)
-      let rows = (s[store] ?? []).filter((r) => (store === 'entities' ? tax().isKindOf(r.type, t) : true))
+      // a core kind (core.Note) lists its subtypes too: only those it may see
+      let rows = (s[store] ?? []).filter((r) => (store === 'entities' ? tax().isKindOf(r.type, t) && canSee(r.type) : true))
       if (where) rows = rows.filter((r) => matches(r, where))
       if (from || to) {
         const dateOf = (r) => String(r.due ?? r.at ?? r.date ?? r.scheduled?.date ?? '').slice(0, 10)
@@ -131,7 +142,7 @@ export function createDataDoor({ getState, taxonomy: taxonomyIn, now = () => new
     }
     function stableRefIfExists(ref) { const h = locate(ref); return h && h.rec.uid ? `${h.type}/~${h.rec.uid}` : ref }
 
-    function get(ref) { const h = locate(ref); return h ? out(h.store, h.rec) : null }
+    function get(ref) { const h = locate(ref); if (!h) return null; seeOrThrow(h.type); return out(h.store, h.rec) }
 
     function create(type, fields = {}) {
       const t = tax().canonical(type)
@@ -198,26 +209,54 @@ export function createDataDoor({ getState, taxonomy: taxonomyIn, now = () => new
       arr.splice(i, 1)
       const s = doc()
       const refs = new Set([`${type}/${rec.id}`, rec.uid ? `${type}/~${rec.uid}` : null])
-      s.relations = s.relations.filter((l) => !refs.has(l.s) && !refs.has(l.o))
+      // a link with another extension's record stays, marked broken with what this one was, so the other side can
+      // say what went; a link already broken goes once its other end goes too
+      const typeOfRef = (r) => r.slice(0, r.lastIndexOf('/'))
+      s.relations = s.relations.filter((l) => {
+        if (!refs.has(l.s) && !refs.has(l.o)) return true
+        if (l.broken) return !refs.has(survivorOf(l))
+        const other = refs.has(l.s) ? l.o : l.s
+        if (isForeignType(typeOfRef(other), nsOfType(type))) { l.broken = brokenOf({ ...rec, type }, now(), refs.has(l.s) ? 's' : 'o'); return true }
+        return false
+      })
       log(by, 'delete', ref)
       emit('record.changed', { op: 'delete', type, id: rec.id, by })
       return true
     }
 
-    function relate(from, link, to) {
+    /** opts.note: a short note on the link (why it holds); relating again with a note replaces it, '' clears it. */
+    function relate(from, link, to, opts = {}) {
       if (!tax().linkBase(link)) throw new DataError(`unknown link ${link}: use one of the standard links or a kind of one`)
       const s = doc()
       const sRef = stableRef(from)
       const oRef = /^me\.|^core\.|^common\./.test(to) && tax().tags[to] ? to : stableRef(to)
-      if (s.relations.some((l) => l.s === sRef && l.p === link && l.o === oRef)) return true
-      s.relations.push({ id: randomId(12), s: sRef, p: link, o: oRef, by, at: now() })
+      const target = tax().tags[oRef] ? null : locate(oRef)
+      const source = locate(sRef)
+      if (target) seeOrThrow(target.type)
+      seeOrThrow(source.type)
+      // a link to another extension's record (either end, as the caller sees it) keeps a pin of that record;
+      // linking again re-pins it ("I've looked at it since")
+      const far = [target, source].find((h) => h?.store === 'entities' && isForeignType(h.type, ns))
+      const pin = far && !core ? pinOf(far.rec) : null
+      const note = typeof opts?.note === 'string' ? opts.note.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined
+      const had = s.relations.find((l) => l.s === sRef && l.p === link && l.o === oRef)
+      if (had) {
+        const noted = note !== undefined && (had.note ?? '') !== note
+        if (noted) { if (note) had.note = note; else delete had.note }
+        if (pin) { had.pin = pin; delete had.broken }
+        if (pin || noted) { log(by, 'relate', `${sRef} ${link} ${oRef}`); emit('record.changed', { op: 'relate', type: 'link', id: sRef, by }) }
+        return true
+      }
+      s.relations.push({ id: randomId(12), s: sRef, p: link, o: oRef, by, at: now(), ...(pin ? { pin } : {}), ...(note ? { note } : {}) })
       log(by, 'relate', `${sRef} ${link} ${oRef}`)
       emit('record.changed', { op: 'relate', type: 'link', id: sRef, by })
       return true
     }
     function unrelate(from, link, to) {
       const s = doc()
-      const sRef = stableRef(from)
+      // either end may be gone: a broken link (its far record deleted) is removed by the ref it had
+      let sRef = from
+      try { sRef = stableRef(from) } catch { /* a deleted source */ }
       let oRef = to
       try { oRef = tax().tags[to] ? to : stableRef(to) } catch { /* a deleted target */ }
       const before = s.relations.length

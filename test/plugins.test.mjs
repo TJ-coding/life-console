@@ -949,7 +949,7 @@ test('Research lab over MCP: local files by upload link, results in one step, re
   // the person's call, not a fault: answered, its experiment has an outcome, no result linked
   await t('change_extension_data', { name: pkg, changes: [{ op: 'update', ref: 'RQ2', fields: { status: 'answered' } }, { op: 'update', ref: 'EX1a.1', fields: { outcome: 'supports' } }] })
   const conf = (await t('extension_brief', { name: pkg })).text
-  assert.match(conf, /To confirm with the person[^\n]*\n- RP-01 RQ2 Across languages\?: marked answered; ask which of its results answers it, then link it \(answers\) \(EX1a\.1 supports\)/)
+  assert.match(conf, /To confirm with the person[^\n]*\n- RP-01 RQ2 #\w+ Across languages\?: marked answered; ask which of its results answers it, then link it \(answers\) \(EX1a\.1 supports\)/)
   assert.doesNotMatch(conf, /RQ2 Across languages\?: marked answered, but no result backs it/)
   // deleting a result deletes its file; an unused file is listed and can go
   const fig = (await doc()).entities.find((r) => r.type === 'lab.Evidence' && r.name === 'js_by_cutoff.png')
@@ -974,6 +974,46 @@ test('Research lab over MCP: local files by upload link, results in one step, re
   const withCav = (await t('extension_brief', { name: pkg, item: 'EX1.1' })).text
   assert.match(withCav, /caveat: sample-based/)
   assert.match(withCav, /Dirty \(ref [^)]*\)\n {4}caveat: dirty commit/)
+
+  // another extension that declares it reads the lab: shown at install; its claims link to lab records
+  const handle = pkg.split('/')[0]
+  const PAPER_CODE = CODE.replace("title: 'Habits'", "title: 'Paper'").replaceAll('habits.', 'paper.')
+  const pp = await jo('POST', '/api/registry/publish', { name: 'paper', code: PAPER_CODE, visibility: 'private', manifest: { title: 'Paper', says: { reads: [pkg, 'Not A Package'] }, brief: { title: 'Paper', levels: [{ type: 'paper.Habit', prefix: 'C', status: 'status' }] } } })
+  assert.equal(pp.status, 201, JSON.stringify(pp.body))
+  const trust = await jo('GET', `/trust?do=install&pkg=${handle}/paper&hash=${pp.body.hash}`, undefined, NAV)
+  assert.match(trust.text, new RegExp(`Reads other extensions</dt><dd class="warn">${pkg.replace('/', '\\/')}: it sees their records and can link to them \\(never changes them\\)`))
+  await confirm(jo, `do=install&pkg=${handle}/paper&hash=${pp.body.hash}`)
+  const claim = await t('change_extension_data', { name: `${handle}/paper`, changes: [
+    { op: 'create', type: 'Habit', as: 'c', fields: { title: 'Dynamics help', status: 'draft' } },
+    { op: 'link', from: 'lab:EX1.1 Table 1', link: 'supports', to: '$c' },
+    { op: 'link', from: '$c', link: 'about', to: `${pkg}:RQ1` },
+  ] })
+  assert.equal(claim.isError, undefined, claim.text)
+  assert.match((await t('extension_data', { name: `${handle}/paper` })).text, /It reads [^:]+\/lab: link to their records by prefix/)
+  assert.match((await t('extension_brief', { name: `${handle}/paper` })).text, /⇄ supports ← lab EX1\.1 Table 1 #\w+ "JS by cutoff"/)
+  assert.match((await t('extension_brief', { name: pkg, item: 'EX1.1' })).text, /Links with other extensions:\n- Table 1: supports → paper C-01 #\w+ "Dynamics help" \(draft\) \(linked by Paper\)/)
+  const refused = await t('change_extension_data', { name: pkg, changes: [{ op: 'delete', ref: 'EX1.1 Table 1' }] })
+  assert.equal(refused.isError, true)
+  assert.match(refused.text, /is linked from another extension: paper C-01 .*Nothing was deleted/)
+  assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RQ1', link: 'about', to: 'paper:C-01' }] })).isError, true, "the lab doesn't declare it reads the paper")
+
+  // one call in two extensions: a new lab experiment and the paper's note-carrying link to it, all or nothing
+  const both = await t('change_extension_data', { name: `${handle}/paper`, changes: [
+    { op: 'create', in: 'lab', type: 'Experiment', as: 'x', fields: { title: 'Rerun', status: 'planned' } },
+    { op: 'link', in: pkg, from: '$x', link: 'partOf', to: 'RQ1' },
+    { op: 'link', from: '$x', link: 'blocks', to: 'C-01', note: 'the rerun settles it' },
+  ] })
+  assert.equal(both.isError, undefined, both.text)
+  assert.ok(both.text.startsWith(`In ${pkg}:\nCreated lab.Experiment/`), both.text)
+  assert.match(both.text, /\nIn [\w-]+\/paper:\nLinked lab\.Experiment\/\w+ blocks paper\.Habit\/\w+ \(note: the rerun settles it\)/)
+  assert.match((await t('extension_brief', { name: `${handle}/paper` })).text, /⇄ blocks ← lab EX1\.\d #\w+ "Rerun" \(planned[^)]*\) — note: "the rerun settles it"/)
+  const half = await t('change_extension_data', { name: `${handle}/paper`, changes: [
+    { op: 'create', in: 'lab', type: 'Experiment', as: 'y', fields: { title: 'Never kept', status: 'planned' } },
+    { op: 'link', from: '$y', link: 'nope', to: 'C-01' },
+  ] })
+  assert.equal(half.isError, true)
+  assert.doesNotMatch((await t('extension_brief', { name: pkg, all: true })).text, /Never kept/, 'nothing of a failed call is kept')
+  assert.equal((await t('change_extension_data', { name: `${handle}/paper`, changes: [{ op: 'create', in: 'nothere', type: 'X', fields: { title: 'x' } }] })).isError, true)
 
   // a plan in full, with what serves it
   await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RP-01', link: 'serves', to: 'core.Plan/SP-01' }] })

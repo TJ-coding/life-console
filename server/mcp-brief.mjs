@@ -16,15 +16,41 @@
 //   flags     records worth a warning: `when` its fields match, and it has no `without.link` from `without.from`,
 //             or (openKids) one of its own type under it is still open. `ask` ({ kidsWith, say }): when something
 //             under it has `kidsWith` filled in (an experiment with an outcome), it's a question for the person, not
-//             a fault: listed under "To confirm with the person" with that wording.
+//             a fault: listed under "To confirm with the person" with that wording. More conditions, all optional:
+//               when    { field: value or [values] }: '' matches an empty field (a claim with no CI)
+//               unless  { field: [values] }: not when one of these (a limitation claim needs no evidence)
+//               with / without  { link, from, dir, where, late }: a link `link` to it (dir 'in', the default) or
+//                       from it ('out'), whose far end is `from` (a type 'lab.Evidence', or a whole extension 'lab'),
+//                       matching `where` ({ field: [values] }; a field the far record lacks is read from what it is
+//                       partOf, so a result has its experiment's outcome) and, with `late: 'due'`, whose due date is
+//                       empty or after the root record's (an experiment that won't be done before the writing
+//                       date). `with` lists the far records it found in the warning.
+//               noKid   { type, where }: nothing of `type` (matching `where`) is directly partOf it
+//               count   { type, where, max }: more of `type` (matching `where`) under it, at any depth, than its
+//                       own field `max` says (main-text exhibits over the paper's budget)
+//   goal      (a level) the field holding a strategy plan goal's no (e.g. 'P-W-ACL'): that goal's date is the record's
+//             due date, read from the plan on the server, so it holds before any page opens. dueName: what the head
+//             calls the date ('writing due').
+//   head      (the root level) summary lines under each root at the top of the brief: { title, type, where } lists
+//             those records (label and status, ⚑ when one needs attention); { title, type, by, values, max } counts
+//             them by a field ('main 2 / 6 · appendix 0': max is the root's field holding the first value's budget).
+//   show      (a level) fields shown on their own lines under each of its records in the tree (a paper's aim, gap)
+//   open      the type whose open records the brief lists first (default: the deepest level with a status)
 //
 // Labels follow the order, so they change when items are reordered, moved or deleted. Every record also has a short
 // id ('#k3f9', the shortest unique start of its id, at least 4 characters) that never changes. resolve takes either;
 // given `seen` (what the caller was last shown: label → ref), it refuses a label that has moved to another record
 // since, rather than act on the wrong one.
 //
+// Links between extensions (src/sdk/xlinks.js): an item's links to and from other extensions' records are shown with
+// the far record live (its label, #id, title, status, outcome, caveat), so a paper's claim shows the lab result it
+// rests on and the lab result shows that a paper cites it. A level's or the results' `watch` (fields) says what makes
+// a link to it stale (a result's file hash, an experiment's outcome); the side that made the link sees stale and
+// broken (deleted) links under "Needs attention".
+//
 // Pure functions: the planner document in, text out. Labels also work as refs in change_extension_data (resolve).
 import { localDate } from './schedule.mjs'
+import { isForeignType, nsOfType, changedSince, pinnedEnd } from '../src/sdk/xlinks.js'
 
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 })
 const MAX_CONFIG = 8000
@@ -54,19 +80,38 @@ export function cleanBrief(b) {
     ...(isStr(l.due) ? { due: l.due } : {}), ...(isStr(l.log) ? { log: l.log } : {}), fields: Object.entries(fields(l.fields)),
     ...(Number(l.nest) >= 1 ? { nest: 1 } : {}), ...(isStr(l.also) ? { also: l.also } : {}),
     ...(Array.isArray(l.extra) ? { extra: l.extra.filter(isStr).slice(0, 30) } : {}),
+    ...(Array.isArray(l.watch) ? { watch: l.watch.filter(isStr).slice(0, 20) } : {}),
+    ...(Array.isArray(l.show) ? { show: l.show.filter(isStr).slice(0, 6) } : {}),
+    ...(isStr(l.goal) ? { goal: l.goal } : {}), ...(isStr(l.dueName) ? { dueName: l.dueName } : {}),
+    ...(Array.isArray(l.head) ? { head: l.head.filter((h) => isStr(h?.title) && isStr(h?.type)).slice(0, 6).map((h) => ({
+      title: h.title, type: h.type, ...(isStr(h.by) ? { by: h.by, values: (Array.isArray(h.values) ? h.values : []).filter(isStr).slice(0, 6) } : {}),
+      ...(isStr(h.max) ? { max: h.max } : {}), ...(h.where && typeof h.where === 'object' ? { where: Object.fromEntries(Object.entries(h.where).filter(([k]) => isStr(k)).slice(0, 4).map(([k, v]) => [k, (Array.isArray(v) ? v : [v]).filter((x) => typeof x === 'string' && x.length <= 60).slice(0, 10)])) } : {}),
+    })) } : {}),
   }))
   if (!levels.length) return null
   delete levels[0].nest // the root level is never nested
   delete levels[0].also
   const r = b.results && typeof b.results === 'object' && isStr(b.results.type) ? b.results : null
-  const results = r ? Object.fromEntries(RESULT_KEYS.filter((k) => isStr(r[k])).map((k) => [k, r[k]]).concat([['number', (Array.isArray(r.number) ? r.number : []).filter(isStr).slice(0, 5)]], Array.isArray(r.extra) ? [['extra', r.extra.filter(isStr).slice(0, 30)]] : [])) : null
-  const flags = (Array.isArray(b.flags) ? b.flags : []).slice(0, 10).filter((f) => isStr(f?.type) && isStr(f?.say)).map((f) => ({
-    type: f.type, say: f.say.slice(0, 120), when: fields(f.when),
-    ...(isStr(f.without?.link) && isStr(f.without?.from) ? { without: { link: f.without.link, from: f.without.from } } : {}),
+  const results = r ? Object.fromEntries(RESULT_KEYS.filter((k) => isStr(r[k])).map((k) => [k, r[k]]).concat([['number', (Array.isArray(r.number) ? r.number : []).filter(isStr).slice(0, 5)]], Array.isArray(r.extra) ? [['extra', r.extra.filter(isStr).slice(0, 30)]] : [], Array.isArray(r.watch) ? [['watch', r.watch.filter(isStr).slice(0, 20)]] : [])) : null
+  // { field: value | [values] }: '' is a value here (an empty field)
+  const match = (w, empty = true) => Object.fromEntries(Object.entries(w && typeof w === 'object' && !Array.isArray(w) ? w : {}).filter(([k]) => isStr(k)).slice(0, 6)
+    .map(([k, v]) => [k, (Array.isArray(v) ? v : [v]).filter((x) => typeof x === 'string' && x.length <= 60 && (empty || x)).slice(0, 10)]).filter(([, v]) => v.length)
+    .map(([k, v]) => [k, v.length === 1 ? v[0] : v]))
+  const linkCond = (c) => (isStr(c?.link) && isStr(c?.from) ? {
+    link: c.link, from: c.from, ...(c.dir === 'out' ? { dir: 'out' } : {}), ...(Object.keys(match(c.where)).length ? { where: match(c.where) } : {}), ...(isStr(c.late) ? { late: c.late } : {}),
+  } : null)
+  const flags = (Array.isArray(b.flags) ? b.flags : []).slice(0, 20).filter((f) => isStr(f?.type) && typeof f?.say === 'string' && f.say.trim()).map((f) => ({
+    type: f.type, say: f.say.slice(0, 160), when: match(f.when),
+    ...(Object.keys(match(f.unless)).length ? { unless: match(f.unless) } : {}),
+    ...(linkCond(f.with) ? { with: linkCond(f.with) } : {}),
+    ...(linkCond(f.without) ? { without: linkCond(f.without) } : {}),
+    ...(isStr(f.noKid?.type) ? { noKid: { type: f.noKid.type, ...(Object.keys(match(f.noKid.where)).length ? { where: match(f.noKid.where) } : {}) } } : {}),
+    ...(isStr(f.count?.type) && isStr(f.count?.max) ? { count: { type: f.count.type, max: f.count.max, ...(Object.keys(match(f.count.where)).length ? { where: match(f.count.where) } : {}) } } : {}),
     ...(f.openKids === true ? { openKids: true } : {}),
     ...(isStr(f.ask?.kidsWith) && typeof f.ask?.say === 'string' && f.ask.say.trim() ? { ask: { kidsWith: f.ask.kidsWith, say: f.ask.say.slice(0, 160) } } : {}),
   }))
-  const out = { ...(isStr(b.title) ? { title: b.title } : {}), levels, ...(results ? { results } : {}), flags, ...(b.strict === true ? { strict: true } : {}) }
+  const open = isStr(b.open) && levels.some((l) => l.type === b.open) ? { open: b.open } : {}
+  const out = { ...(isStr(b.title) ? { title: b.title } : {}), levels, ...(results ? { results } : {}), flags, ...open, ...(b.strict === true ? { strict: true } : {}) }
   return JSON.stringify(out).length <= MAX_CONFIG ? out : null
 }
 
@@ -218,34 +263,103 @@ export function labelOf(state, cfg, ref, t = treeOf(state, cfg)) {
   return x ? `${t.nodes.get(x.parent)?.full ?? ''} ${x.what}`.trim() : ''
 }
 
+/**
+ * Links between this extension's records and other extensions' (either way), described with the far record live.
+ * others: installed extensions [{ pkg, title, cfg }] (cfg: their brief, for labels; may be null).
+ */
+export function crossLinks(state, { pkg, others = [] }) {
+  const ns = nsOfPkg(pkg)
+  const ents = new Map((state?.entities ?? []).map((e) => [`${e.type}/${e.id}`, e]))
+  const trees = new Map()
+  const extOf = (type) => others.find((o) => nsOfPkg(o.pkg) === nsOfType(type))
+  const treeFor = (o) => {
+    if (!o?.cfg?.levels?.length) return null
+    if (!trees.has(o.pkg)) trees.set(o.pkg, treeOf(state, o.cfg))
+    return trees.get(o.pkg)
+  }
+  const typeOf = (ref) => ref.slice(0, ref.lastIndexOf('/'))
+  /** 'lab EX1a.1 Figure 2 #e02e "JS by cutoff" (outcome supports; caveat: sample-based)' */
+  const name = (ref) => {
+    const rec = ents.get(ref)
+    const o = extOf(typeOf(ref))
+    const t = treeFor(o)
+    const label = t ? labelOf(state, o.cfg, ref, t).replace(/^\S+-\d+ /, '') : ''
+    const id = t?.short.get(ref) ?? ''
+    if (!rec) return `${nsOfType(typeOf(ref))} ${ref} (not found)`
+    const lv = o?.cfg?.levels?.find((l) => l.type === rec.type)
+    const open = lv?.status && !(lv.closed ?? []).includes(rec[lv.status])
+    const facts = [lv?.status && rec[lv.status] ? rec[lv.status] : '', open && lv?.due ? (rec[lv.due] ? `due ${String(rec[lv.due]).slice(0, 10)}` : 'no due date') : '', rec.outcome ? `outcome ${rec.outcome}` : '', rec.caveat ? `caveat: ${clip(rec.caveat, 80)}` : ''].filter(Boolean)
+    return `${nsOfType(rec.type)} ${label || rec.type}${id ? ` ${id}` : ''} "${clip(rec.title ?? rec.name ?? rec.statement ?? rec.id, 70)}"${facts.length ? ` (${facts.join('; ')})` : ''}`
+  }
+  const watchOf = (ref) => {
+    const o = extOf(typeOf(ref))
+    const type = ents.get(ref)?.type
+    return o?.cfg?.levels?.find((l) => l.type === type)?.watch ?? (o?.cfg?.results?.type === type ? o.cfg.results.watch : null) ?? null
+  }
+  /** One record's links to and from other extensions: [{ l, far, dir, mine, stale: [fields], broken, text }] */
+  const links = (ref) => (state?.relations ?? []).filter((l) => (l.s === ref && isForeignType(typeOf(l.o), ns)) || (l.o === ref && isForeignType(typeOf(l.s), ns))).map((l) => {
+    const far = l.s === ref ? l.o : l.s
+    const dir = l.s === ref ? '→' : '←'
+    const rec = ents.get(far)
+    // the pin is of the end in another extension than the link's maker: the far record when this side made it,
+    // this side's own record when the other side did ("changed since the paper linked it")
+    const pinned = pinnedEnd(l, nsOfPkg(l.by))
+    const stale = !l.broken && l.pin && ents.get(pinned) ? changedSince(l.pin, ents.get(pinned), watchOf(pinned)) : []
+    const broken = l.broken || (!rec && l.by === pkg) ? (l.broken ?? { title: far, at: '' }) : null
+    const mine = l.by === pkg
+    const what = broken ? `${nsOfType(typeOf(far))} ${broken.type ? `${broken.type.split('.')[1]} ` : ''}"${broken.title}" [deleted${broken.at ? ` ${String(broken.at).slice(0, 10)}` : ''}, was #${far.split('/').pop().slice(0, 4)}]` : name(far)
+    const note = l.note ? ` — note: "${clip(l.note, 200)}"` : ''
+    return { l, far, dir, mine, stale, broken, text: `${l.p} ${dir} ${what}${note}${stale.length ? ` [stale: ${stale.join(', ')} changed since it was linked]` : ''}${mine ? '' : ` (linked by ${others.find((o) => o.pkg === l.by)?.title ?? l.by})`}` }
+  })
+  links.describe = name
+  return links
+}
+
+/**
+ * Another extension's record by its prefix and its own label or #id: 'lab:#e02e', 'lab:EX1.2 Figure 1',
+ * 'tj-coding/lab:EX1.2', or a plain ref 'lab.Evidence/…' → { ref, pkg } (null when it isn't such a ref).
+ * others: installed extensions [{ pkg, cfg }].
+ */
+export function resolveForeign(state, others, ref) {
+  const m = /^([a-z0-9-]+(?:\/[a-z0-9-]+)?):(.+)$/.exec(String(ref ?? '').trim())
+  if (!m) return null
+  const o = others.find((x) => x.pkg === m[1] || nsOfPkg(x.pkg) === m[1])
+  if (!o) throw bad(`${m[1]} isn't an installed extension: list_extensions shows what is`)
+  const r = resolve(state, o.cfg, m[2])
+  if (!/^[a-z0-9-]+\.[A-Za-z0-9_]+\/[A-Za-z0-9_-]+$/.test(r) || nsOfType(r.split('/')[0]) !== nsOfPkg(o.pkg)) throw bad(`There's no ${m[2]} in ${o.pkg}: its extension_brief shows the labels and #ids`)
+  return { ref: r, pkg: o.pkg }
+}
+const nsOfPkg = (pkg) => String(pkg).split('/').pop().toLowerCase().replace(/[^a-z0-9-]/g, '-')
+
 const tzOf = (state) => state?.settings?.timezone || 'UTC'
 const daysTo = (date, today) => Math.round((Date.parse(`${String(date).slice(0, 10)}T00:00Z`) - Date.parse(`${today}T00:00Z`)) / 86400000)
 const rel = (n) => (n < 0 ? `${-n}d late` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n}d`)
 
 /** The brief: what's open and due, warnings, the tree; or one item in full (`item`: a label or ref). */
-export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now(), seen = null } = {}) {
+export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now(), seen = null, others = [] } = {}) {
   if (!cfg?.levels?.length) return `${pkg} has no brief: extension_data shows its records.`
   const today = localDate(ms, tzOf(state))
   const t = treeOf(state, cfg)
   if (!t.roots.length) return `${cfg.title ?? pkg}: nothing yet. ${cfg.levels.map((l) => l.type).join(' → ')} records go here (extension_data has the notes on how to add them).`
-  if (item) return detail(state, cfg, t, resolve(state, cfg, item, { seen }), today)
+  const xl = crossLinks(state, { pkg, others })
+  if (item) return detail(state, cfg, t, resolve(state, cfg, item, { seen }), today, xl)
   const isClosed = (n) => n.lv.status && (n.lv.closed ?? []).includes(n.r[n.lv.status])
-  const dueOf = (n) => (n.lv.due && n.r[n.lv.due] ? String(n.r[n.lv.due]).slice(0, 10) : '')
+  const dueOf = (n) => dueOfNode(state, n)
   const res = (n) => t.results.get(n.ref) ?? []
   const status = (n) => (n.lv.status && n.r[n.lv.status] ? String(n.r[n.lv.status]) : '')
   const lines = [`# ${cfg.title ?? pkg} (${pkg}): brief for ${today}`, '']
 
   // open work at the deepest level that has a status (experiments), soonest due first
-  const leafLevel = Math.max(...cfg.levels.map((l, i) => (l.status && l.closed ? i : -1)))
+  const leafLevel = focusLevel(cfg)
   if (leafLevel >= 0) {
     const open = [...t.nodes.values()].filter((n) => n.level === leafLevel && !isClosed(n))
       .sort((a, b) => (dueOf(a) || '9999').localeCompare(dueOf(b) || '9999') || a.full.localeCompare(b.full))
     const what = cfg.levels[leafLevel].title ?? 'items'
-    lines.push(open.length ? `Open ${what} (soonest due first):` : `No open ${what}.`)
+    lines.push(open.length ? `Open ${what}${cfg.levels[leafLevel].due ? ' (soonest due first)' : ''}:` : `No open ${what}.`)
     for (const n of open) {
       const d = dueOf(n)
       const path = ancestry(t, n).slice(0, -1).map((a) => `${a.label} ${clip(a.r.title, 60)}`).join(' › ')
-      lines.push(`- ${n.full} ${clip(n.r.title, 90)}: ${[status(n), d ? `due ${d} (${rel(daysTo(d, today))})` : 'no due date', res(n).length ? `${res(n).length} result${res(n).length === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}`)
+      lines.push(`- ${n.full} ${clip(n.r.title, 90)}: ${[status(n), d ? `due ${d} (${rel(daysTo(d, today))})` : n.lv.due ? 'no due date' : '', res(n).length ? `${res(n).length} result${res(n).length === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}`)
       lines.push(`    under ${path}${n.also?.length ? ` (also for ${n.also.map((o) => t.nodes.get(o).label).join(', ')})` : ''}`)
       const plan = pairs(n.lv.fields).filter(([k]) => n.r[k] && k !== n.lv.due).slice(0, 4).map(([k, name]) => `${name}: ${clip(n.r[k], 140)}`)
       if (plan.length) lines.push(`    ${plan.join(' · ')}`)
@@ -257,22 +371,78 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
 
   // warnings, and what to ask the person
   const warn = []
+  const warned = new Set()
   const confirm = []
   const under = (n) => [...n.kids, ...(t.also.get(n.ref) ?? [])].flatMap((k) => [k, ...under(k)])
+  const ents = new Map((state.entities ?? []).map((e) => [`${e.type}/${e.id}`, e]))
+  const parentOf = new Map()
+  for (const l of t.rels) if (l.p === 'partOf' && !parentOf.has(l.s)) parentOf.set(l.s, l.o)
+  const get = (ref) => (ref ? ents.get(ref) : null)
+  const whereOk = (r, w) => !w || Object.entries(w).every(([k, v]) => fits(r[k], v))
+  const kidsOf = (ref) => (state.entities ?? []).filter((e) => parentOf.get(`${e.type}/${e.id}`) === ref)
+  const below = (ref) => kidsOf(ref).flatMap((e) => [e, ...below(`${e.type}/${e.id}`)])
+  // results take flags too (an exhibit with no lab result behind it): as nodes with nothing under them
+  const resNodes = [...t.results.values()].flat().map((x) => ({ r: x.r, ref: x.ref, full: labelOf(state, cfg, x.ref, t), kids: [], root: t.nodes.get(x.parent)?.root ?? t.nodes.get(x.parent), lv: {} }))
   for (const f of cfg.flags ?? []) {
-    for (const n of t.nodes.values()) {
+    for (const n of [...t.nodes.values(), ...resNodes]) {
       if (n.r.type !== f.type) continue
-      if (!Object.entries(f.when ?? {}).every(([k, v]) => String(n.r[k] ?? '') === v)) continue
-      if (f.without && t.rels.some((l) => l.o === n.ref && l.p === f.without.link && l.s.startsWith(`${f.without.from}/`))) continue
+      if (!Object.entries(f.when ?? {}).every(([k, v]) => fits(n.r[k], v))) continue
+      if (f.unless && Object.entries(f.unless).some(([k, v]) => fits(n.r[k], v))) continue
+      const root = n.root ?? n
+      const rootDue = dueOfNode(state, root)
+      const found = f.with ? farMatches(f.with, n, t.rels, get, (r) => parentOf.get(r), rootDue) : []
+      if (f.with && !found.length) continue
+      if (f.without && farMatches(f.without, n, t.rels, get, (r) => parentOf.get(r), rootDue).length) continue
+      if (f.noKid && kidsOf(n.ref).some((e) => e.type === f.noKid.type && whereOk(e, f.noKid.where))) continue
+      let over = ''
+      if (f.count) {
+        const max = Number(n.r[f.count.max])
+        const c = below(n.ref).filter((e) => e.type === f.count.type && whereOk(e, f.count.where)).length
+        if (!(max > 0) || c <= max) continue
+        over = ` (${c} of ${max})`
+      }
       if (f.openKids && !n.kids.some((k) => k.r.type === n.r.type && !isClosed(k))) continue
       if (f.ask && under(n).some((k) => k.r[f.ask.kidsWith] !== undefined && k.r[f.ask.kidsWith] !== '')) {
         const which = under(n).filter((k) => k.r[f.ask.kidsWith]).map((k) => `${k.label} ${k.r[f.ask.kidsWith]}`)
-        confirm.push(`- ${n.full} ${clip(n.r.title, 90)}: ${f.ask.say} (${[...new Set(which)].join(', ')})`)
+        confirm.push(`- ${n.full} ${t.short.get(n.ref)} ${clip(n.r.title, 90)}: ${f.ask.say} (${[...new Set(which)].join(', ')})`)
         continue
       }
-      warn.push(`- ${n.full} ${clip(n.r.title, 90)}: ${f.say}`)
+      const which = found.length ? `: ${found.slice(0, 4).map((r) => xl.describe(r)).join('; ')}${found.length > 4 ? ` and ${found.length - 4} more` : ''}` : ''
+      warned.add(n.ref)
+      warn.push(`- ${n.full} ${t.short.get(n.ref)} ${clip(n.r.title, 90)}: ${f.say}${over}${which}`)
     }
   }
+  // links this extension made to other extensions' records that are stale or broken
+  for (const n of [...t.nodes.values(), ...[...t.results.values()].flat().map((x) => ({ ref: x.ref, full: labelOf(state, cfg, x.ref, t), r: x.r }))]) {
+    for (const x of xl(n.ref)) if (x.mine && (x.broken || x.stale.length)) { warned.add(n.ref); warn.push(`- ${n.full} ${t.short.get(n.ref)} ${clip(n.r.title ?? '', 60)}: ${x.broken ? 'a link to a deleted record' : 'a stale link'}: ${x.text}${x.stale.length ? ' (look at it, then link again to mark it checked)' : ` (remove it: { op: 'unlink', from, link, to } with the deleted record's #id, or { op: 'clear_broken', ref: '${t.short.get(n.ref)}' } for all of them)`}`) }
+  }
+  // the head: each open root's status and due date, and its summary lines, right under the title
+  const head = []
+  for (const r of t.roots) {
+    const lv = r.lv
+    if (!lv.status && !lv.due && !lv.goal && !lv.head) continue
+    if (isClosed(r)) continue
+    const d = dueOf(r)
+    const g = lv.goal && r.r[lv.goal] && goalDate(state, r.r[lv.goal]) ? `, from ${r.r[lv.goal]}` : ''
+    head.push(`${r.label} ${t.short.get(r.ref)} ${clip(r.r.title, 90)}: ${[status(r), d ? `${lv.dueName ?? 'due'} ${d} (${rel(daysTo(d, today))}${g})` : lv.due || lv.goal ? `no ${lv.dueName ?? 'due date'}` : ''].filter(Boolean).join(' · ')}`)
+    const ents = state.entities ?? []
+    const kids = new Map()
+    for (const l of t.rels) if (l.p === 'partOf') kids.set(l.o, [...(kids.get(l.o) ?? []), l.s])
+    const below = (ref) => (kids.get(ref) ?? []).flatMap((k) => [k, ...below(k)])
+    const under = below(r.ref).map((ref) => ents.find((e) => `${e.type}/${e.id}` === ref)).filter(Boolean)
+    for (const h of lv.head ?? []) {
+      const rows = under.filter((e) => e.type === h.type && Object.entries(h.where ?? {}).every(([k, v]) => fits(e[k], v)))
+      if (h.by) {
+        const vals = h.values?.length ? h.values : [...new Set(rows.map((e) => String(e[h.by] ?? '')))]
+        const max = h.max && Number(r.r[h.max]) > 0 ? Number(r.r[h.max]) : 0
+        head.push(`  ${h.title}: ${vals.map((v, i) => { const c = rows.filter((e) => String(e[h.by] ?? '') === v || (i === 0 && !e[h.by])).length; return `${v} ${c}${i === 0 && max ? ` / ${max}${c > max ? ' (over)' : ''}` : ''}` }).join(' · ')}`)
+      } else {
+        const named = rows.map((e) => t.nodes.get(`${e.type}/${e.id}`)).filter(Boolean)
+        head.push(`  ${h.title}: ${named.map((k) => `${k.label} ${status(k) || ''}${warned.has(k.ref) ? ' ⚑' : ''}`.trim()).join(' · ') || 'none yet'}`)
+      }
+    }
+  }
+  if (head.length) lines.splice(2, 0, ...head, '')
   if (warn.length) lines.push('Needs attention:', ...warn, '')
   if (confirm.length) lines.push('To confirm with the person (not a fault; only they can say):', ...confirm, '')
 
@@ -286,9 +456,11 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
     const rs = res(n)
     if (rs.length) bits.push(rs.map((x) => `${x.what}${x.r[cfg.results.caption] ? ` "${clip(x.r[cfg.results.caption], 50)}"` : ''}`).join(', '))
     if (n.also?.length) bits.push(`also for ${n.also.map((o) => t.nodes.get(o).label).join(', ')}`)
-    if (n.level === 0 && pairs(n.lv.fields).some(([k]) => k === 'aim') && n.r.aim) bits.push(`aim: ${clip(n.r.aim, 120)}`)
+    if (n.level === 0 && pairs(n.lv.fields).some(([k]) => k === 'aim') && n.r.aim && !(n.lv.show ?? []).includes('aim')) bits.push(`aim: ${clip(n.r.aim, 120)}`)
     lines.push(`${ind}${n.label} ${t.short.get(n.ref)} ${clip(n.r.title, 100)}${bits.filter(Boolean).length ? ` (${bits.filter(Boolean).join('; ')})` : ''}`)
+    for (const k of n.lv.show ?? []) if (n.r[k]) lines.push(`${ind}  ${pairs(n.lv.fields).find(([f]) => f === k)?.[1] ?? k}: ${clip(n.r[k], 200)}`)
     // closed items stay when they found something (context for what to do next); the rest fold away
+    for (const x of [...xl(n.ref), ...rs.flatMap((r) => xl(r.ref).map((y) => ({ ...y, text: `${r.what}: ${y.text}` })))].slice(0, 8)) lines.push(`${ind}  ⇄ ${x.text}`)
     const kids = n.kids.filter((k) => all || k.level !== leafLevel || !isClosed(k) || k.kids.length || k.r.outcome || k.r.results || res(k).length)
     for (const k of kids) draw(k, depth + 1)
     const hidden = n.kids.length - kids.length
@@ -303,18 +475,61 @@ export function brief(state, { pkg, cfg, item = '', all = false, ms = Date.now()
   return lines.join('\n')
 }
 
+/** A strategy plan goal's date (PSG or SIG, by its no, which is unique across plans): '' when there's none. */
+const goalDate = (state, no) => {
+  const want = String(no ?? '').trim().toLowerCase()
+  if (!want) return ''
+  for (const p of state?.plans ?? []) for (const g of [...(p.psgs ?? []), ...(p.sigs ?? [])]) if (String(g.no).toLowerCase() === want && g.timeBound) return String(g.timeBound).slice(0, 10)
+  return ''
+}
+/** A node's due date: its plan goal's (lv.goal), else its own due field. */
+const dueOfNode = (state, n) => {
+  const g = n?.lv?.goal && n.r[n.lv.goal] ? goalDate(state, n.r[n.lv.goal]) : ''
+  return g || (n?.lv?.due && n.r[n.lv.due] ? String(n.r[n.lv.due]).slice(0, 10) : '')
+}
+
+/** The level whose open records the brief lists first: `open`, else the deepest with a status that closes. */
+const focusLevel = (cfg) => {
+  const i = cfg.open ? cfg.levels.findIndex((l) => l.type === cfg.open) : -1
+  return i >= 0 && cfg.levels[i].status ? i : Math.max(...cfg.levels.map((l, j) => (l.status && l.closed ? j : -1)))
+}
+
+/** Does a value match a flag's { field: value | [values] } ('' = empty)? */
+const fits = (v, want) => (Array.isArray(want) ? want : [want]).includes(String(v ?? ''))
+
+/**
+ * A flag's link condition on node n: the far records of its links that fit (type or extension, where, late).
+ * get(ref) → record; parentOf(ref) → the ref it is partOf (a field the far record lacks is read from there).
+ */
+function farMatches(c, n, rels, get, parentOf, rootDue) {
+  const want = (type) => type === c.from || type.startsWith(`${c.from}.`)
+  const out = []
+  for (const l of rels) {
+    if (l.p !== c.link || l.broken) continue
+    const far = c.dir === 'out' ? (l.s === n.ref ? l.o : null) : (l.o === n.ref ? l.s : null)
+    if (!far || !want(far.slice(0, far.lastIndexOf('/')))) continue
+    const rec = get(far)
+    if (!rec) continue
+    const val = (k) => (rec[k] !== undefined && rec[k] !== '' ? rec[k] : get(parentOf(far))?.[k])
+    if (c.where && !Object.entries(c.where).every(([k, v]) => fits(val(k), v))) continue
+    if (c.late) { const d = String(val(c.late) ?? '').slice(0, 10); if (!rootDue || (d && d <= rootDue)) continue }
+    out.push(far)
+  }
+  return out
+}
+
 function ancestry(t, n) {
   const out = [n]
   while (out[0].parent && t.nodes.has(out[0].parent)) out.unshift(t.nodes.get(out[0].parent))
   return out
 }
 
-function detail(state, cfg, t, ref, today) {
+function detail(state, cfg, t, ref, today, xl = () => []) {
   const n = t.nodes.get(ref)
   const rc = cfg.results
   if (!n) {
     const r = [...t.results.values()].flat().find((x) => x.ref === ref)
-    if (r) return resultLines(state, cfg, t, r, true).join('\n')
+    if (r) return [...resultLines(state, cfg, t, r, true), ...xl(r.ref).map((x) => `    ⇄ ${x.text}`)].join('\n')
     throw bad(`There's no ${ref}: the brief lists the labels.`)
   }
   const lines = [`# ${n.full} ${n.r.title}`, `ref ${n.ref} (${t.short.get(n.ref)}, never changes)`]
@@ -325,12 +540,14 @@ function detail(state, cfg, t, ref, today) {
   if (n.also?.length) lines.push(`also for ${n.also.map((o) => `${t.nodes.get(o).label} ${t.nodes.get(o).r.title}`).join('; ')}`)
   lines.push('')
   if (n.lv.status && n.r[n.lv.status]) lines.push(`status: ${n.r[n.lv.status]}`)
-  if (n.lv.due && n.r[n.lv.due]) lines.push(`due: ${n.r[n.lv.due]} (${rel(daysTo(n.r[n.lv.due], today))})`)
+  if (dueOfNode(state, n)) lines.push(`${n.lv.dueName ?? 'due'}: ${dueOfNode(state, n)} (${rel(daysTo(dueOfNode(state, n), today))}${n.lv.goal && n.r[n.lv.goal] && goalDate(state, n.r[n.lv.goal]) ? `, from the plan goal ${n.r[n.lv.goal]}` : ''})`)
   for (const [k, name] of pairs(n.lv.fields)) if (k !== n.lv.due && n.r[k] !== undefined && n.r[k] !== '') lines.push(`${name}: ${typeof n.r[k] === 'string' ? n.r[k] : JSON.stringify(n.r[k])}`)
   const empty = pairs(n.lv.fields).filter(([k]) => n.r[k] === undefined || n.r[k] === '').map(([, name]) => name)
   if (empty.length) lines.push(`(not filled in: ${empty.join(', ')})`)
   const rs = t.results.get(n.ref) ?? []
   if (rs.length) { lines.push('', 'Results:'); for (const r of rs) lines.push(...resultLines(state, cfg, t, r, false)) }
+  const cross = [...xl(n.ref), ...rs.flatMap((r) => xl(r.ref).map((y) => ({ ...y, text: `${r.what}: ${y.text}` })))]
+  if (cross.length) { lines.push('', 'Links with other extensions:'); for (const x of cross) lines.push(`- ${x.text}`) }
   const fromOthers = t.also.get(n.ref) ?? []
   if (n.kids.length || fromOthers.length) {
     lines.push('', 'Under it:')
@@ -381,7 +598,7 @@ function resultLines(state, cfg, t, x, full) {
 export function todayLine(state, { pkg, cfg, ms = Date.now() }) {
   if (!cfg?.levels?.length) return ''
   const t = treeOf(state, cfg)
-  const leafLevel = Math.max(...cfg.levels.map((l, i) => (l.status && l.closed ? i : -1)))
+  const leafLevel = focusLevel(cfg)
   if (leafLevel < 0) return ''
   const open = [...t.nodes.values()].filter((n) => n.level === leafLevel && !(n.lv.closed ?? []).includes(n.r[n.lv.status]))
   if (!open.length) return ''

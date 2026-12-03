@@ -142,7 +142,7 @@ test('lab: the brief for agents reads the records as the page shows them', async
   assert.match(out, /hypothesis: r > 0\.5 · measures: Spearman r/)
   assert.match(out, /last log \d{4}-\d\d-\d\d: Started the sweep on 4 GPUs/)
   assert.ok(out.indexOf('EX1.2 Correlate') < out.indexOf('EX2.1 Centered'), 'soonest due first')
-  assert.match(out, /Needs attention:\n- RP-01 RQ2 Does centered cosine fix it\?: marked answered, but no result backs it/)
+  assert.match(out, /Needs attention:\n- RP-01 RQ2 #\w+ Does centered cosine fix it\?: marked answered, but no result backs it/)
   assert.match(out, /EX1\.1 #\w+ Hub score per layer \(done; outcome supports; found: Hub score rises from 0\.12 to 0\.83 by layer 32; Table 1 "Hub score by layer"\)/)
 
   const one = brief(state, { pkg: 'tj/lab', cfg, ms, item: 'EX1.2' })
@@ -221,7 +221,7 @@ test('lab: sub-questions (one level), an experiment answering several questions,
   // the parent's status is set by hand; answered with a sub-question open is flagged, on the page and in the brief
   m.update(m.get(q1.ref), { status: 'answered' })
   assert.equal(questionGlance(m, m.get(q1.ref)).openSubs, true)
-  assert.match(brief(state, { pkg: 'tj/lab', cfg, ms }), /RP-01 RQ1 Does the cutoff matter\?: marked answered, but a sub-question is still open/)
+  assert.match(brief(state, { pkg: 'tj/lab', cfg, ms }), /RP-01 RQ1 #\w+ Does the cutoff matter\?: marked answered, but a sub-question is still open/)
   m.update(m.get(s1.ref), { status: 'answered' }); m.update(m.get(s2.ref), { status: 'dropped' })
   assert.equal(questionGlance(m, m.get(q1.ref)).openSubs, false)
   assert.doesNotMatch(brief(state, { pkg: 'tj/lab', cfg, ms }), /sub-question is still open/)

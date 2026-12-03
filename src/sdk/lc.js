@@ -31,6 +31,8 @@ export function setVocabulary(list) {
   return taxonomy
 }
 const nsOf = (id) => (id === 'core' ? 'core' : (pluginVocab.find((p) => p.id === id)?.ns ?? String(id).split('/').pop()))
+/** Other extensions' namespaces a plugin may see (its declared `says.reads`); an unknown plugin sees none. */
+const readsOf = (id) => pluginVocab.find((p) => p.id === id)?.reads ?? []
 
 /* ── one data door over the reactive planner (writes sync, merge and undo like any edit) ── */
 // extensions' records changed by something other than the door (another device, or Claude over MCP:
@@ -39,7 +41,7 @@ const nsOf = (id) => (id === 'core' ? 'core' : (pluginVocab.find((p) => p.id ===
 const entitiesSig = () => (state.entities ?? []).map((r) => `${r.id}:${r.updatedAt ?? ''}`).join(',')
 let lastEntitiesSig = entitiesSig()
 export const door = createDataDoor({
-  getState: () => state, taxonomy: () => taxonomy, nsOf,
+  getState: () => state, taxonomy: () => taxonomy, nsOf, readsOf,
   emit: (e, p) => { if (e === 'record.changed') lastEntitiesSig = entitiesSig(); bus.emit(e, p) },
 })
 watch(entitiesSig, (sig) => { if (sig === lastEntitiesSig) return; lastEntitiesSig = sig; bus.emit('record.changed', { op: 'sync', type: null, id: null, by: 'core' }) })

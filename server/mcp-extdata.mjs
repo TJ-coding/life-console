@@ -6,6 +6,7 @@
 // deleted only if that extension made it. Core records (tasks, deadlines…) stay with the planner tools.
 import { randomBytes } from 'node:crypto'
 import { LINKS } from '../src/sdk/vocabulary.js'
+import { isForeignType, pinOf, brokenOf, survivorOf } from '../src/sdk/xlinks.js'
 
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 })
 const LOCKED = new Set(['id', 'type', 'by', 'createdAt', 'updatedAt', 'ref'])
@@ -76,16 +77,23 @@ const fieldsOf = (f) => {
  * ({ id, at, text }) to a list field (a log), kept newest first: `at` (YYYY-MM-DD or an ISO time, not in the
  * future) backdates it. { op: 'edit_entry', ref, field, id, at?, text? } fixes one entry's time or text (its id as
  * extension_brief shows it), { op: 'delete_entry', ref, field, id } takes it out. `resolve` turns brief labels (EX1.2)
- * and short ids (#k3f9) into refs. `known` (type → Set of fields, from a strict brief) refuses fields a type doesn't have. `created`, if given, collects
- * { ref, as } for each record made.
+ * and short ids (#k3f9) into refs. reads: namespaces of other extensions it declared it reads: a link's other end may be
+ * one of their records (never changed; the link keeps a pin of it, and linking again re-pins it). A record another
+ * extension links to isn't deleted without `force: true` (then those links stay, marked broken); describe(ref) names
+ * such records in the refusal. `known` (type → Set of fields, from a strict brief) refuses fields a type doesn't have. `created`, if given, collects
+ * { ref, as } for each record made. `alias` ($names made with as) may be shared by several calls on one document
+ * (one change_extension_data acting in more than one extension).
+ *
+ * A link may carry a short note ({ op: 'link', …, note: 'why' }; linking again with a note replaces it, null clears
+ * it). A link whose far end was deleted (broken) is unlinked by that record's old ref, id or #id, or all of a
+ * record's broken links at once: { op: 'clear_broken', ref }.
  */
-export function changeData(state, { pkg, changes, resolve = (r) => r, created = [], known = null }, now = new Date().toISOString()) {
+export function changeData(state, { pkg, changes, resolve = (r) => r, created = [], known = null, reads = new Set(), describe = (r) => r, alias = {} }, now = new Date().toISOString()) {
   const ns = nsOfPkg(pkg)
   if (!Array.isArray(changes) || !changes.length) throw bad('changes must be a non-empty list')
   if (changes.length > MAX_CHANGES) throw bad(`at most ${MAX_CHANGES} changes at once`)
   const work = clone(state.entities ?? [])
   const lines = []
-  const alias = {}
   const relations = clone(state.relations ?? [])
   const deref = (ref) => {
     const r = String(ref ?? '').trim()
@@ -105,6 +113,14 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
       if (!rec.uid) rec.uid = randomId(12)
       return { ref: `${core[1]}/~${rec.uid}`, own: false }
     }
+    // another extension's record, one it declared it reads: linkable, never changed
+    const m = /^([a-z0-9-]+)\.[A-Za-z0-9_]+\/([A-Za-z0-9_-]+)$/.exec(r)
+    if (m && isForeignType(r.split('/')[0], ns)) {
+      if (!reads.has(m[1])) throw bad(`${r} belongs to another extension (${m[1]}): ${pkg} must declare it in its manifest's says.reads to link to it`)
+      const rec = work.find((x) => `${x.type}/${x.id}` === r)
+      if (!rec) throw bad(`There's no record ${r}.`)
+      return { ref: r, own: false, rec }
+    }
     const i = find(r)
     return { ref: `${work[i].type}/${work[i].id}`, own: true }
   }
@@ -123,6 +139,18 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
     if (!ok) return
     const bad1 = Object.keys(f).filter((k) => f[k] !== null && !ok.has(k))
     if (bad1.length) throw bad(`${bad1.join(', ')} ${bad1.length === 1 ? "isn't a field" : "aren't fields"} of ${type}, so nothing was changed. Its fields: ${[...ok].join(', ')}.`)
+  }
+  /**
+   * An unlink whose one end can't be found any more (deleted): { live: the other end's ref, token: what was given
+   * for the dead one, without any 'lab:' prefix }; null when both ends resolve (an ordinary unlink).
+   */
+  const deadEnd = (c) => {
+    const tryEnd = (r) => { try { return end(r).ref } catch { return null } }
+    const a = tryEnd(c.from), b = tryEnd(c.to)
+    if (a && b) return null
+    if (!a && !b) return null
+    const raw = String((a ? c.to : c.from) ?? '').trim().replace(/^[a-z0-9-]+(?:\/[a-z0-9-]+)?:(?=#|[a-z0-9-]+\.)/, '')
+    return raw ? { live: a ?? b, token: raw } : null
   }
   for (const c of changes) {
     const op = c?.op
@@ -147,8 +175,14 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
     } else if (op === 'delete') {
       const i = find(c.ref)
       if (work[i].by !== pkg) throw bad(`${c.ref} was made by ${work[i].by}, not ${pkg}: it can't be deleted from here`)
+      const ref = `${work[i].type}/${work[i].id}`
+      // links with other extensions' records (either way) that aren't broken already
+      const typeOfRef = (r) => r.slice(0, r.lastIndexOf('/'))
+      const cited = relations.filter((l) => !l.broken && ((l.o === ref && isForeignType(typeOfRef(l.s), ns)) || (l.s === ref && isForeignType(typeOfRef(l.o), ns))))
+      if (cited.length && c.force !== true) throw bad(`${c.ref} is linked from another extension: ${cited.map((l) => `${describe(l.s === ref ? l.o : l.s)} (${l.p})`).join('; ')}. Nothing was deleted. Ask the person; with force: true it goes and those links stay, marked broken.`)
+      for (const l of cited) l.broken = brokenOf(work[i], now, l.s === ref ? 's' : 'o')
       work.splice(i, 1)
-      lines.push(`Deleted ${c.ref}`)
+      lines.push(`Deleted ${c.ref}${cited.length ? ` (${cited.length} link${cited.length === 1 ? '' : 's'} from other extensions kept, marked broken)` : ''}`)
     } else if (op === 'append') {
       const i = find(c.ref)
       const field = String(c.field ?? '')
@@ -186,24 +220,50 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
       }
       rec[field] = list
       rec.updatedAt = now
+    } else if (op === 'clear_broken') {
+      const ref = `${work[find(c.ref)].type}/${work[find(c.ref)].id}`
+      const before = relations.length
+      for (let i = relations.length - 1; i >= 0; i--) if (relations[i].broken && survivorOf(relations[i]) === ref) relations.splice(i, 1)
+      lines.push(before > relations.length ? `Removed ${before - relations.length} link${before - relations.length === 1 ? '' : 's'} to deleted records from ${c.ref}` : `${c.ref} has no links to deleted records`)
+    } else if (op === 'unlink' && LINKS[c.link] && deadEnd(c)) {
+      // one end was deleted: the link is broken, and that end is given by its old ref, id or #id
+      const { live, token } = deadEnd(c)
+      const before = relations.length
+      for (let i = relations.length - 1; i >= 0; i--) {
+        const l = relations[i]
+        if (!l.broken || l.p !== c.link || survivorOf(l) !== live) continue
+        const dead = l.broken.end === 's' ? l.s : l.o
+        if (dead === token || dead.split('/').pop().startsWith(token.replace(/^#/, ''))) relations.splice(i, 1)
+      }
+      lines.push(relations.length < before ? `Unlinked the broken link ${c.from} ${c.link} ${c.to}` : `No broken link ${c.from} ${c.link} ${c.to}`)
     } else if (op === 'link' || op === 'unlink') {
       if (!LINKS[c.link]) throw bad(`link must be one of ${Object.keys(LINKS).join(', ')}, got ${c.link}`)
       const a = end(c.from), b = end(c.to)
       if (!a.own && !b.own) throw bad(`One end of a link must be one of ${pkg}'s records`)
       const same = (l) => l.s === a.ref && l.p === c.link && l.o === b.ref
       if (op === 'link') {
-        if (!relations.some(same)) relations.push({ id: randomId(12), s: a.ref, p: c.link, o: b.ref, by: pkg, at: now })
-        lines.push(`Linked ${deref(c.from)} ${c.link} ${deref(c.to)}`)
+        // a link to another extension's record pins it (stale once it changes); linking again re-pins it
+        const far = a.rec ?? b.rec
+        const pin = far ? pinOf(far) : null
+        const had = relations.find(same)
+        const note = c.note === null ? null : c.note !== undefined ? String(c.note).replace(/\s+/g, ' ').trim().slice(0, 200) : undefined
+        if (!had) relations.push({ id: randomId(12), s: a.ref, p: c.link, o: b.ref, by: pkg, at: now, ...(pin ? { pin } : {}), ...(note ? { note } : {}) })
+        else {
+          if (pin) { had.pin = pin; delete had.broken }
+          if (note) had.note = note
+          else if (note === null || note === '') delete had.note
+        }
+        lines.push(`${had && pin ? 'Re-pinned (checked since)' : had && note !== undefined ? 'Noted' : 'Linked'} ${deref(c.from)} ${c.link} ${deref(c.to)}${note ? ` (note: ${note})` : ''}`)
       } else {
         const before = relations.length
         for (let i = relations.length - 1; i >= 0; i--) if (same(relations[i]) && relations[i].by === pkg) relations.splice(i, 1)
         lines.push(relations.length < before ? `Unlinked ${deref(c.from)} ${c.link} ${deref(c.to)}` : `No such link made by ${pkg}: ${deref(c.from)} ${c.link} ${deref(c.to)}`)
       }
-    } else throw bad(`op must be create, update, delete, append, edit_entry, delete_entry, link or unlink, got ${op}`)
+    } else throw bad(`op must be create, update, delete, append, edit_entry, delete_entry, link, unlink or clear_broken, got ${op}`)
   }
   // deleted records' links go with them, as lc.data.delete does
   const gone = new Set((state.entities ?? []).filter((r) => mine(ns)(r) && !work.some((w) => w.id === r.id && w.type === r.type)).map((r) => `${r.type}/${r.id}`))
   state.entities = work
-  state.relations = gone.size ? relations.filter((l) => !gone.has(l.s) && !gone.has(l.o)) : relations
+  state.relations = gone.size ? relations.filter((l) => (l.broken ? !gone.has(survivorOf(l)) : !gone.has(l.s) && !gone.has(l.o))) : relations
   return lines.join('\n')
 }

@@ -4,7 +4,7 @@ import { feature } from '../edition'
 import PartBadge from '../components/PartBadge.vue'
 import { computed, ref, reactive, watch, watchEffect, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
-import { state, ui, todayISO, mondayOf, addDays, diffDays, relDay, linkType, linkLabel, parseQuick, addTodo, updateTodo, tickTodo, toast, capH, fmtSlash, wd, partLabel, isContainer, subCount, parentPath, todoMatches, rowSelectClick, isTodoSel, openCtxMenu } from '../store'
+import { state, ui, todayISO, mondayOf, addDays, diffDays, relDay, linkType, linkLabel, parseQuick, addTodo, updateTodo, tickTodo, toast, capH, fmtSlash, wd, partLabel, isContainer, subCount, parentPath, todoMatches, rowSelectClick, isTodoSel, openCtxMenu, archiveTodos, unarchiveTodo } from '../store'
 import LsdToggle from '../components/LsdToggle.vue'
 import Chip from '../components/Chip.vue'
 import Prio from '../components/Prio.vue'
@@ -20,7 +20,9 @@ const VIEWS = {
   week: { label: 'This week', icon: 'date_range', fn: (t) => !t.done && (inWeek(t.scheduled?.date) || inWeek(t.due)) },
   scheduled: { label: 'Scheduled', icon: 'event_available', fn: (t) => !t.done && !!t.scheduled },
   unscheduled: { label: 'Unscheduled', icon: 'event_busy', fn: (t) => !t.done && !t.scheduled },
-  done: { label: 'Done archive', icon: 'archive', fn: (t) => t.done },
+  done: { label: 'Done', icon: 'task_alt', fn: (t) => t.done },
+  // shelved tasks live in their own list (state.archivedTodos), so this view reads that instead
+  archived: { label: 'Archived', icon: 'archive', fn: () => true, archive: true },
 }
 const LINK_TYPES = { goal: 'Strategic (PSG/SIG)', course: 'Coursework', plan: 'Research plans', risk: 'Risks', ipb: 'IPB', kaizen: 'Kaizen' }
 
@@ -39,8 +41,9 @@ function resetFilters() { f.links = []; f.lsd = []; f.prio = []; f.q = '' }
 
 /* matching todos as a tree: subtasks right under their parent (indented); a subtask whose parent isn't
    in the view shows at the top level with its parent path as a breadcrumb */
+const isArchiveView = computed(() => !!VIEWS[f.view].archive)
 const tree = computed(() => {
-  const m = state.todos
+  const m = (isArchiveView.value ? state.archivedTodos : state.todos)
     .filter(VIEWS[f.view].fn)
     .filter((t) => !f.links.length || t.links.some((l) => f.links.includes(linkType(l))))
     .filter((t) => !f.lsd.length || f.lsd.includes(t.lsd))
@@ -63,8 +66,10 @@ const tree = computed(() => {
 const rows = computed(() => tree.value.out)
 const depthOf = (t) => tree.value.depth[t.id] ?? 0
 const crumbOf = (t) => (t.parent && !depthOf(t) ? parentPath(t) : '')
-watchEffect(() => { ui.visibleIds = rows.value.map((t) => t.id) })
-const count = (k) => state.todos.filter(VIEWS[k].fn).length
+watchEffect(() => { ui.visibleIds = isArchiveView.value ? [] : rows.value.map((t) => t.id) })
+const count = (k) => (VIEWS[k].archive ? state.archivedTodos : state.todos).filter(VIEWS[k].fn).length
+const archivedOn = (t) => (t.archivedAt ? `${wd(t.archivedAt.slice(0, 10))} ${fmtSlash(t.archivedAt.slice(0, 10))}` : '—')
+watch(isArchiveView, (v) => { if (v) picked.value = [] })
 const linkCount = (k) => state.todos.filter((t) => !t.done && t.links.some((l) => linkType(l) === k)).length
 
 /* quick add */
@@ -99,6 +104,7 @@ const bulkLink = () => {
   bulk.link = ''
 }
 const bulkDone = () => { each((id) => updateTodo(id, { done: true })); picked.value = [] }
+const bulkArchive = () => { const ids = [...picked.value]; picked.value = []; archiveTodos(ids) }
 
 /* footer stats */
 const stats = computed(() => {
@@ -110,7 +116,7 @@ const stats = computed(() => {
     high: open.filter((t) => t.priority <= 2).length,
   }
 })
-function open(t) { ui.selectedId = t.id; ui.drawerId = t.id }
+function open(t) { if (isArchiveView.value) return; ui.selectedId = t.id; ui.drawerId = t.id }
 </script>
 
 <template>
@@ -180,11 +186,35 @@ function open(t) { ui.selectedId = t.id; ui.drawerId = t.id }
         <select v-model="bulk.prio" class="select small" @change="bulkPrio"><option value="">Set priority…</option><option v-for="p in 5" :key="p" :value="p">P{{ p }}</option></select>
         <select v-model="bulk.link" class="select small" @change="bulkLink"><option value="">Link to goal…</option><option v-for="g in goalIds" :key="g" :value="g">{{ g }}{{ linkLabel(g) ? ' · ' + linkLabel(g) : '' }}</option></select>
         <button class="btn sm" @click="bulkDone"><span class="icon sm">done_all</span>Mark done</button>
+        <button class="btn sm" title="Shelve them: off every list and the schedule, restorable from Archived" @click="bulkArchive"><span class="icon sm">archive</span>Archive</button>
         <span class="spacer"></span>
         <button class="btn sm" @click="picked = []">Clear</button>
       </div>
 
-      <div class="tablewrap">
+      <div v-if="isArchiveView" class="tablewrap">
+        <div class="archnote small muted"><span class="icon sm">archive</span>Shelved tasks. They're off every list, count and the schedule until you restore them; a restored task goes back to the backlog.</div>
+        <table class="tbl arch">
+          <colgroup><col style="width: 46px" /><col style="width: 74px" /><col /><col style="width: 60px" /><col style="width: 100px" /><col style="width: 110px" /><col style="width: 120px" /></colgroup>
+          <thead><tr><th>Prio</th><th>ID</th><th>Title</th><th>Time</th><th>Due</th><th>Archived</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="t in rows" :key="t.id" :class="{ done: t.done }">
+              <td><Prio :p="t.priority" /></td>
+              <td class="mono small muted">{{ t.id }}</td>
+              <td :style="{ paddingLeft: 8 + depthOf(t) * 18 + 'px' }">
+                <div class="title ellipsis"><span v-if="depthOf(t)" class="sub-mark muted">↳</span>{{ t.title }}</div>
+                <div v-if="t.vital" class="small muted ellipsis">{{ t.vital }}</div>
+              </td>
+              <td class="mono small">{{ t.timeMin }}m</td>
+              <td class="mono small">{{ t.due ? relDay(t.due, T) : '—' }}</td>
+              <td class="mono small muted">{{ archivedOn(t) }}</td>
+              <td><button v-if="!depthOf(t)" class="btn sm" :title="`Bring ${t.id} back to the backlog`" @click="unarchiveTodo(t.id)"><span class="icon sm">unarchive</span>Restore</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="!rows.length" class="empty">Nothing archived. Open a task and press <b>Archive</b> (or <span class="kbd">E</span>) to shelve it without deleting it.</div>
+      </div>
+
+      <div v-else class="tablewrap">
         <table class="tbl">
           <colgroup>
             <col style="width: 34px" /><col style="width: 40px" /><col style="width: 46px" /><col style="width: 74px" />
@@ -254,7 +284,7 @@ function open(t) { ui.selectedId = t.id; ui.drawerId = t.id }
         <span><span class="muted">DUE TODAY</span> <b :class="stats.dueToday ? 'warn' : ''">{{ stats.dueToday }}</b></span>
         <span><span class="muted">HIGH PRIO (P1/P2)</span> {{ stats.high }}</span>
         <span class="spacer"></span>
-        <span class="muted">Drag rows or ⌥↑/⌥↓ to reprioritise · J/K move · ↵ open · X done</span>
+        <span class="muted">Drag rows or ⌥↑/⌥↓ to reprioritise · J/K move · ↵ open · X done · E archive</span>
       </footer>
     </section>
   </div>
@@ -295,6 +325,8 @@ function open(t) { ui.selectedId = t.id; ui.drawerId = t.id }
 .bulkbar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: color-mix(in srgb, var(--info) 8%, var(--surface)); border-bottom: 1px solid var(--border); }
 .input.small, .select.small { height: 24px; font-size: 11px; }
 .tablewrap { flex: 1; overflow: auto; }
+.archnote { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
+@media (max-width: 640px) { .tbl.arch { display: table; } .tbl.arch col:nth-child(2), .tbl.arch col:nth-child(5), .tbl.arch tr > :nth-child(2), .tbl.arch tr > :nth-child(5) { display: none; } }
 .tbl th { position: sticky; top: 0; z-index: 1; }
 .part { font-size: 10px; color: var(--muted); border: 1px solid var(--border); border-radius: 2px; padding: 0 3px; margin-right: 6px; }
 .grip { vertical-align: middle; margin-left: -6px; cursor: grab; opacity: 0.5; }

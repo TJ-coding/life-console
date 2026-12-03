@@ -256,7 +256,23 @@ export function normalizeState() {
   normalizeDoc(state)
   ensureSettings() // + this device's timezone
   backfillLinkedDues()
+  normalizeArchive()
   syncContainers()
+}
+/**
+ * Archived todos (an optional list, so no migration). If two devices disagreed (one archived a task while
+ * the other edited it), the merge can leave it in both lists: the copy edited last wins.
+ */
+function normalizeArchive() {
+  if (!Array.isArray(state.archivedTodos)) state.archivedTodos = []
+  if (!state.archivedTodos.length) return
+  const live = new Map((state.todos ?? []).map((t) => [t.id, t]))
+  const both = state.archivedTodos.filter((a) => live.has(a.id))
+  if (!both.length) return
+  const keepActive = new Set(both.filter((a) => (live.get(a.id).updatedAt ?? '') > (a.updatedAt ?? '')).map((a) => a.id))
+  state.archivedTodos = state.archivedTodos.filter((a) => !live.has(a.id) || !keepActive.has(a.id))
+  const dropActive = new Set(both.map((a) => a.id).filter((id) => !keepActive.has(id)))
+  if (dropActive.size) state.todos = state.todos.filter((t) => !dropActive.has(t.id))
 }
 /**
  * Subtask invariants after load / sync (another device, or the notification "Mark done", may have
@@ -292,7 +308,7 @@ export function resetDemo() {
 /** An empty planner: same shape as the demo, nothing in it. */
 function emptyPlanner() {
   return {
-    version: 1, schemaVersion: 2, todos: [], timeBlocks: [], deadlines: [], plans: [],
+    version: 1, schemaVersion: 2, todos: [], archivedTodos: [], timeBlocks: [], deadlines: [], plans: [],
     routines: [], routineLog: {}, monthlyGroups: { A: [], B: [], C: [] }, monthlyLog: {},
     signOffs: {}, notes: {}, sleep: {}, caffeine: {}, caffeineCutoff: '14:00', caffeineLimit: 300,
     lectures: [], reviews: [], tour: 'done',
@@ -391,7 +407,8 @@ export function toast(msg, action = null, ms = 0) {
 /* ───────────── todos ───────────── */
 export const findTodo = (id) => state.todos.find((t) => t.id === id)
 export function addTodo(partial) {
-  const max = Math.max(100, ...state.todos.map((t) => Number(t.id.split('-')[1]) || 0))
+  // archived ids stay taken, so restoring one never clashes with a newer task
+  const max = Math.max(100, ...[...state.todos, ...(state.archivedTodos ?? [])].map((t) => Number(t.id.split('-')[1]) || 0))
   const now = new Date().toISOString()
   const t = {
     id: `T-${max + 1}`, title: 'Untitled', vital: '', timeMin: 30, done: false, lsd: 'S', priority: 3,
@@ -663,6 +680,74 @@ export function deleteTodoUndo(id) {
   if (parent) syncAncestors(childrenOf(parent.id)[0] ?? { parent: parent.id })
   const n = all.length - 1
   toast(`Deleted ${id}${n ? ` and ${n} subtask${n > 1 ? 's' : ''}` : ''}`, { label: 'Undo', run: () => { for (const c of copies) if (!findTodo(c.id)) state.todos.push(c) } })
+}
+
+/* ───────────── archive ─────────────
+   Shelving a task you aren't going to do now, without ticking it done or deleting it. Archived todos move
+   to their own synced list, `state.archivedTodos`, so every screen, count, the push scheduler and the Mac
+   app (all of which read `state.todos`) leave them out with no filter of their own. They keep their id,
+   gain `archivedAt`, and lose their schedule slot (a restored task goes back to the backlog). */
+export const findArchived = (id) => state.archivedTodos.find((t) => t.id === id)
+/** Archive todo `id` with its subtasks, with Undo. Returns how many todos moved. */
+export function archiveTodo(id, { quiet = false } = {}) {
+  const t = findTodo(id)
+  if (!t) return 0
+  const all = [t, ...descendantsOf(id)]
+  const copies = all.map((x) => JSON.parse(JSON.stringify(x)))
+  const parent = t.parent ? findTodo(t.parent) : null
+  const now = new Date().toISOString()
+  for (const x of all) {
+    const rec = JSON.parse(JSON.stringify(x))
+    rec.archivedAt = now
+    rec.updatedAt = now
+    rec.scheduled = null
+    state.archivedTodos.push(rec)
+    deleteTodo(x.id)
+  }
+  if (parent) syncAncestors(childrenOf(parent.id)[0] ?? { parent: parent.id })
+  if (!quiet) {
+    const n = all.length - 1
+    toast(`Archived ${id}${n ? ` and ${n} subtask${n > 1 ? 's' : ''}` : ''}`, {
+      label: 'Undo',
+      run: () => {
+        const ids = new Set(copies.map((c) => c.id))
+        state.archivedTodos = state.archivedTodos.filter((x) => !ids.has(x.id))
+        for (const c of copies) if (!findTodo(c.id)) state.todos.push(c)
+        if (parent) syncAncestors(findTodo(id) ?? { parent: parent.id })
+      },
+    })
+  }
+  return all.length
+}
+/** Archive several todos at once (one toast, one Undo). */
+export function archiveTodos(ids) {
+  const snap = { todos: JSON.parse(JSON.stringify(state.todos)), archived: JSON.parse(JSON.stringify(state.archivedTodos)) }
+  let n = 0
+  for (const id of ids) n += archiveTodo(id, { quiet: true }) // a subtask of an earlier pick is already gone: 0
+  if (!n) return
+  toast(`Archived ${n} todo${n > 1 ? 's' : ''}`, { label: 'Undo', run: () => { state.todos = snap.todos; state.archivedTodos = snap.archived } })
+}
+/** Bring an archived todo (and its archived subtasks) back to the active list, unscheduled. */
+export function unarchiveTodo(id) {
+  const t = findArchived(id)
+  if (!t) return
+  const kidsOf = (pid, seen) => state.archivedTodos.filter((x) => x.parent === pid && !seen.has(x.id))
+  const all = [t]
+  const seen = new Set([id])
+  for (let i = 0; i < all.length; i++) for (const k of kidsOf(all[i].id, seen)) { seen.add(k.id); all.push(k) }
+  const now = new Date().toISOString()
+  state.archivedTodos = state.archivedTodos.filter((x) => !seen.has(x.id))
+  for (const x of all) {
+    const rec = JSON.parse(JSON.stringify(x))
+    delete rec.archivedAt
+    rec.updatedAt = now
+    if (rec.parent && !findTodo(rec.parent) && !seen.has(rec.parent)) delete rec.parent // its parent was deleted or is still archived
+    if (!findTodo(rec.id)) state.todos.push(rec)
+  }
+  const back = findTodo(id)
+  if (back) syncAncestors(back)
+  const n = all.length - 1
+  toast(`Restored ${id}${n ? ` and ${n} subtask${n > 1 ? 's' : ''}` : ''} to the backlog`)
 }
 /**
  * The ✕ on a timeline item, with undo. A scheduled todo only leaves the timeline (its time is cleared;

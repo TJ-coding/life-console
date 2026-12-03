@@ -4,7 +4,7 @@
 import { reactive } from 'vue'
 import { setPublicPlugins, registry } from './index.js'
 import { setVocabulary, makeLc } from './lc.js'
-import { toModule, vocabOf, sdkOk } from './manifest.js'
+import { toModule, vocabOf, sdkOk, readsOfSays } from './manifest.js'
 import PluginPage from '../views/PluginPage.vue'
 
 const LOADING = 'life-console/plugins-loading'
@@ -116,14 +116,15 @@ export async function loadPlugins() {
       const manifest = mod.default
       if (!manifest || typeof manifest !== 'object') throw new Error('the file has no default export')
       if (!sdkOk(manifest.sdk ?? 1)) throw new Error(`needs SDK ${manifest.sdk}; this server runs SDK 1`)
-      return { pkg: p.pkg, manifest, src }
+      // what it may read of other extensions: what the person saw at install (the registry's copy), not the code's say-so
+      return { pkg: p.pkg, manifest, src, reads: p.devKey ? readsOfSays(manifest.says) : readsOfSays(p.says) }
     } catch (e) {
       plugins.failed[p.pkg] = String(e.message ?? e)
       return null
     }
   }))
   const loaded = results.filter(Boolean)
-  const tax = setVocabulary(loaded.map(({ pkg, manifest }) => vocabOf(pkg, manifest)))
+  const tax = setVocabulary(loaded.map(({ pkg, manifest, reads }) => vocabOf(pkg, manifest, { reads })))
   const next = setPublicPlugins(loaded.map(({ pkg, manifest }) => toModule(pkg, manifest, { PageComponent: PluginPage, replacedPaths })))
   plugins.conflicts = [...next.conflicts, ...tax.problems]
   applyStyles(next.styles)

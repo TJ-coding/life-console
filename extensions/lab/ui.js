@@ -792,7 +792,9 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (act === 'latex' && r) await latex(r)
       else if (act === 'delete' && r) {
         const what = { [T.project]: 'this project with its questions, experiments and evidence files', [T.question]: 'this question with its experiments and evidence files', [T.experiment]: 'this experiment and its evidence files', [T.evidence]: 'this file' }[r.type]
-        if (!confirm(`Delete ${what}? Todos stay on your planner.`)) return
+        // records of other extensions (a paper's claims) that link to it: say so; their links stay, marked broken
+        const cited = lc.data.links(r.ref).filter((l) => l.o === r.ref && !/^(lab|core|common)\./.test(l.s)).length
+        if (!confirm(`Delete ${what}? Todos stay on your planner.${cited ? `\n\n${cited} record${cited === 1 ? '' : 's'} in another extension link${cited === 1 ? 's' : ''} to it (e.g. a paper's claim): they'll show the link as broken.` : ''}`)) return
         await m.remove(r)
         if (r.type === T.project) { lc.ui.navigate(href({ all: '1' })); return }
         if (r.type !== T.evidence) ui.sel = null

@@ -51,9 +51,11 @@ export const BRIEF = {
   title: 'Research lab',
   levels: [
     { type: 'lab.Project', prefix: 'RP', title: 'projects', fields: { aim: 'aim', stage: 'stage', venue: 'venue', due: 'target date' } },
-    { type: 'lab.Question', prefix: 'RQ', title: 'research questions', status: 'status', closed: ['answered', 'dropped'], nest: 1, fields: { why: 'why it matters', answer: 'answer' } },
+    { type: 'lab.Question', prefix: 'RQ', title: 'research questions', status: 'status', closed: ['answered', 'dropped'], nest: 1, fields: { why: 'why it matters', answer: 'answer' }, watch: ['status', 'answer'] },
     {
       type: 'lab.Experiment', prefix: 'EX', title: 'experiments', status: 'status', closed: ['done', 'abandoned'], due: 'due', log: 'log', also: 'serves',
+      // what makes a link to it from another extension (a paper's claim) stale
+      watch: ['outcome', 'results', 'caveat'],
       fields: {
         waitingOn: 'waiting on', caveat: 'caveat', hypothesis: 'hypothesis', dv: 'measures', iv: 'varies', controls: 'baselines', method: 'method', success: 'success if',
         start: 'start', due: 'due', repo: 'repo', branch: 'branch', folder: 'folder', output: 'output', jobs: 'jobs', outcome: 'outcome', results: 'what happened',
@@ -61,6 +63,7 @@ export const BRIEF = {
     },
   ],
   results: {
+    watch: ['sha256', 'fileId', 'rows', 'caveat', 'kind'],
     type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table', 'data', 'doc'], rows: 'rows', file: 'fileId', answers: 'supports',
     label: 'label', name: 'name', mime: 'mime', size: 'size', sha256: 'sha256', source: 'source', commit: 'commit', command: 'command', caveat: 'caveat',
   },

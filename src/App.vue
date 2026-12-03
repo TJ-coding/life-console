@@ -4,7 +4,7 @@ import { installBoxSelect } from './boxSelect'
 installBoxSelect() // ISS-29: drag a box on a timeline to select blocks
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ui, state, todayISO, sendToNextDay, wd, isoWeek, pad, stampNext, tickTodo, updateTodo, addDays, toast, toggleTheme, STAMPS, moveSelected, isOverdue, shiftSelected, removeSelected, clearBlockSel, isLeaf } from './store'
+import { ui, state, todayISO, sendToNextDay, wd, isoWeek, pad, stampNext, tickTodo, updateTodo, addDays, toast, toggleTheme, STAMPS, moveSelected, isOverdue, shiftSelected, removeSelected, clearBlockSel, isLeaf, archiveTodo } from './store'
 import { registry } from './sdk'
 import { edition, editions, setEdition, isEnabled, feature } from './edition'
 import CommandPalette from './components/CommandPalette.vue'
@@ -198,6 +198,7 @@ function onKey(e) {
       if (id) tickTodo(id) // a done task's toast offers Again next week
       break
     }
+    case 'e': if (ui.selectedId) archiveTodo(ui.selectedId); break // archive (shelve) the selected todo, with Undo
     case 'enter': if (ui.selectedId) ui.drawerId = ui.selectedId; break
     case '>': if (ui.selectedId) sendToNextDay(ui.selectedId); break // ISS-31
     case '[':
