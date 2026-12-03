@@ -76,10 +76,10 @@ const fieldsOf = (f) => {
  * ({ id, at, text }) to a list field (a log), kept newest first: `at` (YYYY-MM-DD or an ISO time, not in the
  * future) backdates it. { op: 'edit_entry', ref, field, id, at?, text? } fixes one entry's time or text (its id as
  * extension_brief shows it), { op: 'delete_entry', ref, field, id } takes it out. `resolve` turns brief labels (EX1.2)
- * and short ids (#k3f9) into refs. `created`, if given, collects
+ * and short ids (#k3f9) into refs. `known` (type → Set of fields, from a strict brief) refuses fields a type doesn't have. `created`, if given, collects
  * { ref, as } for each record made.
  */
-export function changeData(state, { pkg, changes, resolve = (r) => r, created = [] }, now = new Date().toISOString()) {
+export function changeData(state, { pkg, changes, resolve = (r) => r, created = [], known = null }, now = new Date().toISOString()) {
   const ns = nsOfPkg(pkg)
   if (!Array.isArray(changes) || !changes.length) throw bad('changes must be a non-empty list')
   if (changes.length > MAX_CHANGES) throw bad(`at most ${MAX_CHANGES} changes at once`)
@@ -117,11 +117,19 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
     if (i < 0) throw bad(`There's no record ${ref}.`)
     return i
   }
+  /** A brief that lists its types' fields (strict) refuses others; null clears any field, so a stray one can go. */
+  const check = (type, f) => {
+    const ok = known?.get(type)
+    if (!ok) return
+    const bad1 = Object.keys(f).filter((k) => f[k] !== null && !ok.has(k))
+    if (bad1.length) throw bad(`${bad1.join(', ')} ${bad1.length === 1 ? "isn't a field" : "aren't fields"} of ${type}, so nothing was changed. Its fields: ${[...ok].join(', ')}.`)
+  }
   for (const c of changes) {
     const op = c?.op
     if (op === 'create') {
       const type = String(c.type ?? '').includes('.') ? String(c.type) : `${ns}.${c.type ?? ''}`
       if (!/^[a-z0-9-]+\.[A-Za-z0-9_]+$/.test(type) || !type.startsWith(`${ns}.`)) throw bad(`${pkg} can only create ${ns}.* records, not ${c.type}`)
+      check(type, fieldsOf(c.fields))
       const rec = { ...fieldsOf(c.fields), id: randomId(), type, by: pkg, createdAt: now, updatedAt: now }
       work.push(rec)
       if (c.as) alias[String(c.as)] = `${type}/${rec.id}`
@@ -132,6 +140,7 @@ export function changeData(state, { pkg, changes, resolve = (r) => r, created = 
       const f = fieldsOf(c.fields)
       if (!Object.keys(f).length) throw bad(`Give at least one field to change on ${c.ref}.`)
       const rec = work[i]
+      check(rec.type, f)
       for (const [k, v] of Object.entries(f)) { if (v === null) delete rec[k]; else rec[k] = v }
       rec.updatedAt = now
       lines.push(`Changed ${show(rec)}`)

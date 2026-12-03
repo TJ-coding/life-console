@@ -962,6 +962,19 @@ test('Research lab over MCP: local files by upload link, results in one step, re
   assert.match(fileOfTable.text, /Recorded as RP-01 EX1\.1 Data 1/, 'a data file is numbered as data, not as a table')
   assert.match((await t('remove_extension_file', { name: pkg, file: spare })).text, /uses .*delete that record/)
 
+  // a strict brief keeps only the fields it lists; null still clears a stray one; a caveat travels with a result
+  const bogus = await t('change_extension_data', { name: pkg, changes: [{ op: 'update', ref: 'EX1.1', fields: { bogusFieldTest: 1, outcome: 'supports' } }] })
+  assert.equal(bogus.isError, true)
+  assert.match(bogus.text, /bogusFieldTest isn't a field of lab\.Experiment, so nothing was changed\. Its fields: .*caveat/)
+  assert.notEqual((await doc()).entities.find((r) => r.id === 'x1').outcome, 'supports', 'all or nothing')
+  assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'create', type: 'Question', fields: { title: 'x', stauts: 'open' } }] })).isError, true, 'a misspelt field on create')
+  assert.equal((await t('change_extension_data', { name: pkg, changes: [{ op: 'update', ref: 'EX1.1', fields: { bogusFieldTest: null, caveat: 'sample-based' } }] })).isError, undefined)
+  const cav = await t('add_result', { name: pkg, under: 'EX1.1', caption: 'Dirty', caveat: 'dirty commit', table: 'a\n1' })
+  assert.equal(cav.isError, undefined, cav.text)
+  const withCav = (await t('extension_brief', { name: pkg, item: 'EX1.1' })).text
+  assert.match(withCav, /caveat: sample-based/)
+  assert.match(withCav, /Dirty \(ref [^)]*\)\n {4}caveat: dirty commit/)
+
   // a plan in full, with what serves it
   await t('change_extension_data', { name: pkg, changes: [{ op: 'link', from: 'RP-01', link: 'serves', to: 'core.Plan/SP-01' }] })
   const plan = (await t('read_plan', { id: 'SP-01' })).text

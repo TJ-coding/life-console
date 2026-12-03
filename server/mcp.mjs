@@ -88,6 +88,7 @@ const RESULT_FIELDS = {
   source: { type: 'string', description: 'Where it came from: the path that made it, e.g. $DATA_DIR/35_sliding_cutoff/analysis/js_by_cutoff.png (default: path)' },
   commit: { type: 'string', description: 'The commit it was made at, e.g. f373955' },
   command: { type: 'string', description: 'The command that made it' },
+  caveat: { type: 'string', description: "What limits how far it can be trusted, e.g. 'sample-based', 'dirty commit' (shown wherever it is cited)" },
 }
 
 /** Checks the server can do without the browser, over every file: syntax, imports (its own files and the curated
@@ -542,7 +543,7 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
       if (!files || !recordResult) return fail('This server keeps no extension files.')
       try {
         resultsOf(inst.brief, pkg)
-        const own = (o) => Object.fromEntries(['under', 'caption', 'label', 'kind', 'answers', 'source', 'commit', 'command'].filter((k) => o[k] !== undefined && o[k] !== '').map((k) => [k, o[k]]))
+        const own = (o) => Object.fromEntries(['under', 'caption', 'label', 'kind', 'answers', 'source', 'commit', 'command', 'caveat'].filter((k) => o[k] !== undefined && o[k] !== '').map((k) => [k, o[k]]))
         const local = localFiles(a)
         if (local.length) {
           // each file's own under/caption… over the call's; source defaults to the path as given (with its $VARS)
@@ -621,7 +622,7 @@ export function createMcp({ auth, registry, live, limit, log = () => {}, build =
         const cfg = inst.brief?.levels?.length ? inst.brief : null
         const before = cfg ? briefs.treeOf(s, cfg) : null
         const usedBefore = fileUsers(s, pkg)
-        const out = extdata.changeData(s, { pkg, changes, resolve: (r) => briefs.resolve(s, inst?.brief, r, { seen: seenOf(user.id, pkg) }), created })
+        const out = extdata.changeData(s, { pkg, changes, resolve: (r) => briefs.resolve(s, inst?.brief, r, { seen: seenOf(user.id, pkg) }), created, known: briefs.knownFields(inst?.brief) })
         const usedAfter = fileUsers(s, pkg)
         for (const [id, by] of usedBefore) if (!usedAfter.has(id)) drop.push({ id, by })
         const lines = [out]

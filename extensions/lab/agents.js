@@ -16,7 +16,8 @@ it moved. Creating records returns their labels and #ids.
 - lab.Experiment {title, status: idea|planned|running|waiting|analysing|done|abandoned, start?, due? YYYY-MM-DD,
     hypothesis?, iv? (what varies), dv? (what is measured), controls? (baselines), method?, success? (success if),
     outcome?: supports|refutes|inconclusive, results? (what happened), log?: [{id, at: ISO time, text}] newest first,
-    waitingOn? (what a waiting experiment waits for: a job, data, a reply), where the work lives: repo?, branch?,
+    waitingOn? (what a waiting experiment waits for: a job, data, a reply), caveat? (what limits how far its results
+    can be trusted, e.g. 'sample-based', 'θ not cutoff-causal'), where the work lives: repo?, branch?,
     folder? (in the repo), output? (output directory), jobs? (job ids, e.g. 'slurm 812345, 812346'), order}
     link: Experiment partOf Question (either level). One that also answers other questions: Experiment serves
     Question for each (not a second copy). Leave done and deadlineRef alone: the page sets done from status and makes
@@ -26,7 +27,8 @@ it moved. Creating records returns their labels and #ids.
     its path: you run the curl command it returns, so the bytes never pass through you) and makes this record with
     the file's id, name, type, size and sha256 filled in, linked under the experiment. Fields:
     {title (the caption), kind: figure|table|data|doc, label? (your own label, kept as given, e.g. 'Table 35.1';
-    the brief and page also number results per experiment and kind: Figure 1, Table 1, Data 1), source? (the path),
+    the brief and page also number results per experiment and kind: Figure 1, Table 1, Data 1), caveat? (e.g.
+    'dirty commit'), source? (the path),
     commit?, command?, and fileId, name, mime, size, sha256 for a file, or rows for a typed table}
     A typed table: add_result with table: CSV, TSV or Markdown text (≤ 200 rows × 30 cols; first row the header).
     Mark that it answers a question with answers: ['RQ1'] (or the link Evidence supports Question), only if the
@@ -37,6 +39,7 @@ Log what you did as you go: {op:'append', ref:'EX1.2', field:'log', text:'…'};
 for work done earlier. A wrong entry: {op:'edit_entry', ref:'EX1.2', field:'log', id:'<its [id] in the brief>',
 at:'YYYY-MM-DD', text?:'…'} or delete_entry. Set status as work moves (planned → running → waiting/analysing → done). When an experiment
 finishes: outcome, results (a few sentences with the key numbers), and its figures and tables with add_result.
+Only the fields listed here are kept: any other is refused (null still clears one).
 order: 1, 2, 3… within the parent (the display order; RQ1/EX1.2 numbers follow it). Fields marked ? start empty:
 fill them from what the person gave you or what their own sources support (their repo, notes, logs, job output),
 and never invent results, numbers or dates.
@@ -52,15 +55,17 @@ export const BRIEF = {
     {
       type: 'lab.Experiment', prefix: 'EX', title: 'experiments', status: 'status', closed: ['done', 'abandoned'], due: 'due', log: 'log', also: 'serves',
       fields: {
-        waitingOn: 'waiting on', hypothesis: 'hypothesis', dv: 'measures', iv: 'varies', controls: 'baselines', method: 'method', success: 'success if',
+        waitingOn: 'waiting on', caveat: 'caveat', hypothesis: 'hypothesis', dv: 'measures', iv: 'varies', controls: 'baselines', method: 'method', success: 'success if',
         start: 'start', due: 'due', repo: 'repo', branch: 'branch', folder: 'folder', output: 'output', jobs: 'jobs', outcome: 'outcome', results: 'what happened',
       },
     },
   ],
   results: {
     type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table', 'data', 'doc'], rows: 'rows', file: 'fileId', answers: 'supports',
-    label: 'label', name: 'name', mime: 'mime', size: 'size', sha256: 'sha256', source: 'source', commit: 'commit', command: 'command',
+    label: 'label', name: 'name', mime: 'mime', size: 'size', sha256: 'sha256', source: 'source', commit: 'commit', command: 'command', caveat: 'caveat',
   },
+  // only these fields are kept (an agent's misspelt field is refused): each level's own, the results', and these
+  strict: true,
   flags: [
     {
       type: 'lab.Question', when: { status: 'answered' }, without: { link: 'supports', from: 'lab.Evidence' }, say: 'marked answered, but no result backs it',

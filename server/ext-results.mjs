@@ -62,6 +62,7 @@ export function addResult(state, { pkg, cfg, spec = {}, file = null, now, seen =
   put('caption', caption)
   put('kind', ['figure', 'table', 'data', 'doc'].includes(spec.kind) ? spec.kind : file ? kindOf(file.type, file.name) : 'table')
   put('label', clip(spec.label, 80))
+  put('caveat', clip(spec.caveat, 300))
   put('source', clip(spec.source, 500)); put('commit', clip(spec.commit, 80)); put('command', clip(spec.command, 1000))
   const answers = (Array.isArray(spec.answers) ? spec.answers : spec.answers ? [spec.answers] : []).map((a) => {
     const r = res(a)

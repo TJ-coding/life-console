@@ -39,7 +39,7 @@ const letter = (k) => { let s = ''; for (let n = k + 1; n > 0; n = Math.floor((n
 const pairs = (f) => (Array.isArray(f) ? f.filter((p) => Array.isArray(p) && p.length === 2) : Object.entries(f && typeof f === 'object' ? f : {}))
 
 /** The fields a results config may name (each the record's field that holds it). */
-const RESULT_KEYS = ['type', 'caption', 'kind', 'rows', 'file', 'answers', 'label', 'name', 'mime', 'size', 'sha256', 'source', 'commit', 'command']
+const RESULT_KEYS = ['type', 'caption', 'kind', 'rows', 'file', 'answers', 'label', 'name', 'mime', 'size', 'sha256', 'source', 'commit', 'command', 'caveat']
 
 /** A manifest's `brief`, cleaned for the registry: only the known keys and shapes; null if it isn't one. */
 export function cleanBrief(b) {
@@ -53,19 +53,20 @@ export function cleanBrief(b) {
     // says which fields matter most (the open list shows the first few that are filled in)
     ...(isStr(l.due) ? { due: l.due } : {}), ...(isStr(l.log) ? { log: l.log } : {}), fields: Object.entries(fields(l.fields)),
     ...(Number(l.nest) >= 1 ? { nest: 1 } : {}), ...(isStr(l.also) ? { also: l.also } : {}),
+    ...(Array.isArray(l.extra) ? { extra: l.extra.filter(isStr).slice(0, 30) } : {}),
   }))
   if (!levels.length) return null
   delete levels[0].nest // the root level is never nested
   delete levels[0].also
   const r = b.results && typeof b.results === 'object' && isStr(b.results.type) ? b.results : null
-  const results = r ? Object.fromEntries(RESULT_KEYS.filter((k) => isStr(r[k])).map((k) => [k, r[k]]).concat([['number', (Array.isArray(r.number) ? r.number : []).filter(isStr).slice(0, 5)]])) : null
+  const results = r ? Object.fromEntries(RESULT_KEYS.filter((k) => isStr(r[k])).map((k) => [k, r[k]]).concat([['number', (Array.isArray(r.number) ? r.number : []).filter(isStr).slice(0, 5)]], Array.isArray(r.extra) ? [['extra', r.extra.filter(isStr).slice(0, 30)]] : [])) : null
   const flags = (Array.isArray(b.flags) ? b.flags : []).slice(0, 10).filter((f) => isStr(f?.type) && isStr(f?.say)).map((f) => ({
     type: f.type, say: f.say.slice(0, 120), when: fields(f.when),
     ...(isStr(f.without?.link) && isStr(f.without?.from) ? { without: { link: f.without.link, from: f.without.from } } : {}),
     ...(f.openKids === true ? { openKids: true } : {}),
     ...(isStr(f.ask?.kidsWith) && typeof f.ask?.say === 'string' && f.ask.say.trim() ? { ask: { kidsWith: f.ask.kidsWith, say: f.ask.say.slice(0, 160) } } : {}),
   }))
-  const out = { ...(isStr(b.title) ? { title: b.title } : {}), levels, ...(results ? { results } : {}), flags }
+  const out = { ...(isStr(b.title) ? { title: b.title } : {}), levels, ...(results ? { results } : {}), flags, ...(b.strict === true ? { strict: true } : {}) }
   return JSON.stringify(out).length <= MAX_CONFIG ? out : null
 }
 
@@ -193,6 +194,20 @@ export function resolve(state, cfg, ref, { seen = null } = {}) {
   const many = [...t.nodes.values()].filter((n) => n.label === s).map((n) => n.full)
   if (many.length > 1) throw bad(`${s} is in more than one project: say which, e.g. '${many[0]}' (${many.join(', ')})`)
   return s
+}
+
+/**
+ * With `strict: true`, the fields each of the brief's types has (the level's status, due, log and fields, the results'
+ * named fields, title, order and any `extra`): type → Set. change_extension_data refuses others, so a misspelt field
+ * isn't kept where nothing reads it. null when the brief isn't strict (any field goes).
+ */
+export function knownFields(cfg) {
+  if (!cfg?.strict) return null
+  const out = new Map()
+  for (const l of cfg.levels ?? []) out.set(l.type, new Set(['title', 'order', l.status, l.due, l.log, ...pairs(l.fields).map(([k]) => k), ...(l.extra ?? [])].filter(Boolean)))
+  const rc = cfg.results
+  if (rc?.type) out.set(rc.type, new Set(['title', 'order', ...RESULT_KEYS.filter((k) => k !== 'type' && k !== 'answers' && isStr(rc[k])).map((k) => rc[k]), ...(rc.extra ?? [])]))
+  return out
 }
 
 /** A record's label as the brief shows it ('RP-01 EX1.2', or 'RP-01 EX1.2 Figure 3' for a result); '' if none. */
@@ -350,6 +365,7 @@ function resultLines(state, cfg, t, x, full) {
   const own = f('label') && f('label') !== auto(f('caption')) && f('label') !== auto(f('name')?.replace(/\.[^.]+$/, '')) ? f('label') : ''
   const head = `- ${x.what} ${t.short.get(x.ref)}${own ? ` [${own}]` : ''}${f('caption') ? `: ${f('caption')}` : ''} (ref ${x.ref}${fileBits ? `, ${fileBits}` : ''}${answers.length ? `, answers ${answers.join(', ')}` : ''})`
   const out = [head]
+  if (f('caveat')) out.push(`    caveat: ${clip(f('caveat'), full ? 400 : 160)}`)
   const from = [f('source'), f('commit') ? `@ ${f('commit')}` : '', f('command') ? `by \`${clip(f('command'), full ? 400 : 120)}\`` : ''].filter(Boolean).join(' ')
   if (from) out.push(`    from ${from}`)
   const rows = rc.rows && Array.isArray(r[rc.rows]) ? r[rc.rows] : null

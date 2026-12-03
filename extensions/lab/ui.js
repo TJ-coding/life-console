@@ -40,6 +40,7 @@ const X_FIELDS = [
   { key: 'controls', label: 'Baselines', ph: 'What you compare against, what stays fixed' },
   { key: 'method', label: 'Method', ph: 'Data, models, procedure, compute', area: true },
   { key: 'success', label: 'Success if', ph: 'The result that would support the hypothesis', area: true },
+  { key: 'caveat', label: 'Caveat', ph: 'What limits how far it can be trusted: sample-based, dirty commit…' },
   { key: 'start', label: 'Start', date: true },
   { key: 'due', label: 'Due date', date: true, hint: 'Shows on Deadlines and Today' },
 ]
@@ -136,6 +137,9 @@ export const STYLES = `
 .lab .node:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .lab .addx { opacity: .75; }
 .lab .wait-on { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.lab .cav { display: flex; align-items: center; gap: 4px; color: var(--warn); font-size: 12px; }
+.lab .cav input { flex: 1; font-size: 12px; color: var(--warn); }
+.lab .clip1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lab .prov { font-size: 11.5px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; word-break: break-all; }
 .lab .prov code { font-family: var(--mono, monospace); font-size: 11px; }
 .lab .no { font-size: 11px; color: var(--info); white-space: nowrap; }
@@ -338,6 +342,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       return `<div class="node x st-${esc(x.status)}${ui.sel === x.ref ? ' sel' : ''}" data-sel="${esc(x.ref)}" tabindex="0">
         <div class="r"><span class="mono no">${no.get(x.ref)}</span><span class="nm">${esc(x.title)}</span>${outcome(x)}</div>
         <div class="r">${xStatus(x)}${x.status === 'waiting' && x.waitingOn ? `<span class="tiny lc-muted wait-on" title="Waiting on">${esc(x.waitingOn)}</span>` : ''}<span class="spacer"></span>${d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : ''}</div>
+        ${x.caveat ? `<div class="tiny lc-warn clip1" title="Caveat: ${esc(x.caveat)}">⚠ ${esc(x.caveat)}</div>` : ''}
         ${also.length ? `<div class="tiny lc-muted mono">also ${also.map((r) => esc(no.get(r) ?? '')).join(', ')}</div>` : ''}
         ${evs.length ? `<div class="thumbs">${evs.slice(0, 6).map((e) => (isImage(e) ? `<img src="${esc(thumb(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="fx">${esc(extOf(e).slice(0, 5))}</span>`)).join('')}</div>` : ''}
       </div>`
@@ -572,10 +577,12 @@ export function mountPage(el, lc, { query = {} } = {}) {
     return `<figure class="res${answered ? ' answers' : ''}">
       ${e.kind === 'table' ? cap() : ''}${body}${e.kind !== 'table' ? cap() : ''}
       ${prov ? `<div class="prov">${prov}</div>` : ''}
+      ${e.caveat || ui.reveal.has(`${e.id}:caveat`) ? `<div class="cav">⚠<input class="ghost" data-field="caveat" data-ref="${esc(e.ref)}" value="${esc(e.caveat ?? '')}" placeholder="Caveat: sample-based, dirty commit…" aria-label="Caveat"></div>` : ''}
       <div class="acts">
         ${qs.map((q) => { const rq = nos.get(q.ref) ?? ''; const on = m.supports(e, q.ref); return `<button class="lc-btn sm${on ? ' primary' : ''}" data-act="supports" data-ref="${esc(e.ref)}" data-q="${esc(q.ref)}" title="Mark it as evidence that answers ${esc(rq)}">${on ? `✓ Answers ${esc(rq)}` : `Answers ${esc(rq)}?`}</button>` }).join('')}
         ${e.kind === 'figure' || e.kind === 'table' ? `<button class="lc-btn sm" data-act="latex" data-ref="${esc(e.ref)}">Copy LaTeX</button>` : ''}
         ${e.rows ? `<button class="lc-btn sm" data-act="edit-table" data-ref="${esc(e.ref)}">Edit</button>` : `<a class="lc-btn sm" href="${esc(url(e.fileId, true))}" download="${esc(e.name)}" title="Download">${icon('download', 'sm')}</a>`}
+        ${e.caveat || ui.reveal.has(`${e.id}:caveat`) ? '' : `<button class="chip-add" data-reveal="caveat" data-ref="${esc(e.ref)}" title="What limits how far it can be trusted">+ Caveat</button>`}
         <span class="spacer"></span>
         <input class="ghost mono tiny" style="width:120px" data-field="label" data-ref="${esc(e.ref)}" value="${esc(e.label ?? '')}" placeholder="Label" title="Your label for it, kept as typed (e.g. Table 35.1); also its LaTeX \\label" aria-label="Label">
         <button class="lc-btn sm danger" data-act="delete" data-ref="${esc(e.ref)}" title="Delete">${icon('delete', 'sm')}</button>
