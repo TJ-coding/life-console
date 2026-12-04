@@ -402,6 +402,8 @@ export const STYLES = `
  * (across views, projects and coming back to the page; extensions have no storage of their own to keep it longer).
  */
 const EXPANDED = new Set()
+/** The map's direction, top-down or sideways, kept for the session (as the expanded items). */
+const MAPDIR = { side: false }
 export function mountPage(el, lc, { query = {} } = {}) {
   const m = makeModel(lc)
   try { m.reconcile() } catch (e) { console.warn('lab: reconcile', e) }
@@ -632,6 +634,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
   function placeMap() {
     const map = el.querySelector('.cmap')
     if (!map) return
+    if (MAPDIR.side) return placeSideways(map)
+    map.classList.remove('side')
     const all = [...map.querySelectorAll('[data-l]')]
     for (const n of all) { n.style.left = `${n.dataset.l}px`; n.style.width = `${n.dataset.w}px` }
     const rows = [0, 1, 2, 3]
@@ -661,6 +665,65 @@ export function mountPage(el, lc, { query = {} } = {}) {
     })
     const svg = map.querySelector('.wires')
     svg.setAttribute('width', map.offsetWidth); svg.setAttribute('height', bottom + 6)
+    svg.innerHTML = paths.join('')
+  }
+
+  /*
+   * Sideways, as Strategy's: a column per level (project, questions, sub-questions, experiments), each parent centred
+   * beside its children, connectors leaving its right edge through a bus halfway to the next column. A question's own
+   * experiments skip the sub-question column.
+   */
+  function placeSideways(map) {
+    map.classList.add('side')
+    const GAP = 44, SG = 10, GG = 22
+    const rows = [0, 1, 2, 3].filter((r) => map.querySelector(`.cnode[data-row="${r}"]`))
+    const cw = Math.max(320, ui.cw || 1100)
+    const unit = Math.max(200, Math.floor((cw - GAP * (rows.length - 1)) / rows.length))
+    const X = new Map(rows.map((r, i) => [r, i * (unit + GAP)]))
+    const nodes = [...map.querySelectorAll('.cnode[data-id]')]
+    for (const n of map.querySelectorAll('.cnode[data-row]')) { n.style.left = `${X.get(Number(n.dataset.row))}px`; n.style.width = `${unit}px` }
+    for (const b of map.querySelectorAll('.cblock')) { const o = map.querySelector(`.cnode[data-id="${CSS.escape(b.dataset.under)}"]`); b.style.left = `${X.get(Number(o?.dataset.row ?? 3)) + 10}px`; b.style.width = `${unit - 10}px` }
+    const at = new Map(nodes.map((n) => [n.dataset.id, n]))
+    const blockOf = new Map([...map.querySelectorAll('.cblock')].map((b) => [b.dataset.under, b]))
+    const kids = new Map()
+    for (const [a, b] of mapEdges) if (at.has(a) && at.has(b)) (kids.get(a) ?? kids.set(a, []).get(a)).push(b)
+    const own = (id) => at.get(id).offsetHeight + (blockOf.has(id) ? blockOf.get(id).offsetHeight + 4 : 0)
+    const root = map.querySelector('.cnode.aim')?.dataset.id
+    const gapOf = (id) => (id === root ? GG : SG)
+    const hs = new Map()
+    const height = (id) => {
+      if (hs.has(id)) return hs.get(id)
+      const ks = kids.get(id) ?? []
+      const sum = ks.reduce((t, k) => t + height(k), 0) + gapOf(id) * Math.max(0, ks.length - 1)
+      const h = Math.max(own(id), sum)
+      hs.set(id, h)
+      return h
+    }
+    const place = (id, y0) => {
+      const n = at.get(id), H = height(id), ks = kids.get(id) ?? []
+      const top = ks.length ? y0 + H / 2 - n.offsetHeight / 2 : y0
+      n.style.top = `${top}px`
+      const b = blockOf.get(id)
+      if (b) b.style.top = `${top + n.offsetHeight + 4}px`
+      const sum = ks.reduce((t, k) => t + height(k), 0) + gapOf(id) * Math.max(0, ks.length - 1)
+      let ky = y0 + (H - sum) / 2
+      for (const k of ks) { place(k, ky); ky += height(k) + gapOf(id) }
+    }
+    if (root) place(root, MAPGAP.lbl)
+    const H = (root ? height(root) : 0) + MAPGAP.lbl + 6
+    for (const l of map.querySelectorAll('[data-lvl]')) { const r = Number(l.dataset.lvl); l.hidden = !X.has(r); l.style.top = '0px'; l.style.left = `${X.get(r) ?? 0}px` }
+    const W = (rows.length - 1) * (unit + GAP) + unit
+    map.style.width = `${W}px`; map.style.height = `${H}px`
+    const lit = (a, b) => ui.sel && (a === ui.sel || b === ui.sel)
+    const paths = mapEdges.filter(([a, b]) => at.has(a) && at.has(b)).map(([a, b]) => {
+      const pa = at.get(a), pb = at.get(b)
+      const x1 = pa.offsetLeft + pa.offsetWidth, y1 = pa.offsetTop + pa.offsetHeight / 2
+      const x2 = pb.offsetLeft, y2 = pb.offsetTop + Math.min(pb.offsetHeight / 2, 18)
+      const bus = x1 + GAP / 2
+      return `<path class="${lit(a, b) ? 'on' : ''}" d="M${x1},${y1} H${bus} V${y2} H${x2}"/>`
+    })
+    const svg = map.querySelector('.wires')
+    svg.setAttribute('width', W); svg.setAttribute('height', H)
     svg.innerHTML = paths.join('')
   }
 
@@ -1096,6 +1159,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
             ${view === 'cascade' || view === 'split' ? `<div class="seg" role="group" aria-label="Table layout"><button class="${view === 'cascade' ? 'on' : ''}" aria-pressed="${view === 'cascade'}" data-act="view" data-v="cascade" title="One table, sub-questions and experiments indented under their question">Cascade</button><button class="${view === 'split' ? 'on' : ''}" aria-pressed="${view === 'split'}" data-act="view" data-v="split" title="A table of questions and a table of experiments">Decomposed</button></div>` : ''}
             <span class="spacer"></span>
             ${view === 'materials' ? '<button class="lc-btn sm" data-act="new-mat">+ Material</button>' : ''}
+            ${view === 'map' ? `<div class="seg" role="group" aria-label="Direction"><button class="${MAPDIR.side ? '' : 'on'}" aria-pressed="${!MAPDIR.side}" data-act="map-dir" data-v="down" title="Project on top, widening downwards">${icon('south', 'sm')}Top-down</button><button class="${MAPDIR.side ? 'on' : ''}" aria-pressed="${MAPDIR.side}" data-act="map-dir" data-v="side" title="Project on the left, widening to the right">${icon('east', 'sm')}Sideways</button></div>` : ''}
             ${view !== 'book' && view !== 'materials' ? (() => { const all = m.live(m.allQuestions(p.ref)).flatMap((q) => [q, ...m.live(m.experiments(q.ref))]); const any = all.some((r) => isExp(r.ref)); return `<button class="lc-btn sm" data-act="${any ? 'collapse-all' : 'expand-all'}" title="${any ? 'Close every item\'s details' : 'Open every item\'s details'}">${icon(any ? 'unfold_less' : 'unfold_more', 'sm')} ${any ? 'Collapse all' : 'Expand all'}</button>` })() : ''}
             ${view === 'map' ? `<button class="lc-btn sm${ui.showEv ? ' btn-on' : ''}" data-act="toggle-ev" title="Show each experiment's figures and files">${icon('image', 'sm')} Evidence</button>` : ''}
             ${view !== 'book' && view !== 'materials' ? '<button class="lc-btn sm" data-act="add-q">+ RQ</button>' : ''}
@@ -1277,6 +1341,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     try {
       if (act === 'new-project') { ui.newProject = true; render(); focusSoon('[data-add="project"]') }
       else if (act === 'add-q') { ui.addingQ = true; render(); focusSoon(`.board [data-add="question"][data-ref="${CSS.escape(project()?.ref ?? '')}"]`) }
+      else if (act === 'map-dir') { MAPDIR.side = t.dataset.v === 'side'; render() }
       else if (act === 'view') {
         const v = t.dataset.v
         if (v === view) return
@@ -1378,11 +1443,14 @@ export function mountPage(el, lc, { query = {} } = {}) {
           // the diagram: up to the parent, down to the first child, left / right along the row
           const id = card.dataset.id
           const pick = (ref) => (ref ? el.querySelector(`.cmap .cnode[data-sel="${CSS.escape(ref)}"]:not(.aim)`) : null)
-          if (k === 'arrowup') next = pick(mapEdges.find(([, b]) => b === id)?.[0])
-          else if (k === 'arrowdown') next = pick(mapEdges.find(([a2, b]) => a2 === id && !b.includes(':'))?.[1])
+          // sideways, the axes swap: left to the parent, right to the first child, up / down along the column
+          const [toParent, toChild, prev] = MAPDIR.side ? ['arrowleft', 'arrowright', 'arrowup'] : ['arrowup', 'arrowdown', 'arrowleft']
+          if (k === toParent) next = pick(mapEdges.find(([, b]) => b === id)?.[0])
+          else if (k === toChild) next = pick(mapEdges.find(([a2, b]) => a2 === id && !b.includes(':'))?.[1])
           else {
-            const row = [...el.querySelectorAll(`.cmap .cnode[data-sel][data-row="${card.dataset.row}"]`)].sort((x, y) => Number(x.dataset.l) - Number(y.dataset.l))
-            next = row[row.indexOf(card) + (k === 'arrowright' ? 1 : -1)]
+            const pos = (n) => (MAPDIR.side ? n.offsetTop : Number(n.dataset.l))
+            const row = [...el.querySelectorAll(`.cmap .cnode[data-sel][data-row="${card.dataset.row}"]`)].sort((x, y) => pos(x) - pos(y))
+            next = row[row.indexOf(card) + (k === prev ? -1 : 1)]
           }
         }
         if (next) { e.preventDefault(); ui.sel = next.dataset.sel; ui.menu = null; render(); focusCard(ui.sel) }
