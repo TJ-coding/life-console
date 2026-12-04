@@ -107,6 +107,8 @@ async function run({ code, files, name }) {
     title: manifest.title ?? '', description: manifest.description ?? '', icon: manifest.icon ?? 'extension', sdk: manifest.sdk ?? 1,
     says: { internet: manifest.says?.internet ?? [], connections: manifest.says?.connections ?? [], ...(manifest.says?.reads?.length ? { reads: manifest.says.reads } : {}) }, replaces: manifest.replaces ?? [],
     types: vocabOf(pkg, manifest).types.map((t) => t.type), pages: (manifest.pages ?? []).length, pageTitles: (manifest.pages ?? []).map((p) => p.title ?? manifest.title ?? ''), slots: Object.keys(manifest.slots ?? {}),
+    // its own link kinds ('lab.uses'): without them the MCP refuses agents' links of that kind
+    ...(Array.isArray(manifest.links) && manifest.links.length ? { links: manifest.links.map((l) => ({ id: l.id, kindOf: l.kindOf, desc: l.desc ?? '' })) } : {}),
   }
   // looks: fixed colours break the light or dark theme (a hint, not an error)
   // only values given to a colour property (an id like #add isn't a colour)

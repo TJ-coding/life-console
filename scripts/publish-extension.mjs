@@ -25,7 +25,7 @@ const files = Object.fromEntries(fs.readdirSync(abs).filter((f) => f.endsWith('.
 if (!files['index.js']) { console.error(`${dir} has no index.js`); process.exit(2) }
 const m = (await import(pathToFileURL(path.join(abs, 'index.js')).href)).default
 const manifest = {
-  title: m.title, description: m.description, icon: m.icon, sdk: m.sdk ?? 1, says: m.says ?? {}, replaces: m.replaces ?? [], ...(m.agents ? { agents: m.agents } : {}), ...(m.brief ? { brief: m.brief } : {}),
+  title: m.title, description: m.description, icon: m.icon, sdk: m.sdk ?? 1, says: m.says ?? {}, replaces: m.replaces ?? [], ...(m.agents ? { agents: m.agents } : {}), ...(m.brief ? { brief: m.brief } : {}), ...(Array.isArray(m.links) && m.links.length ? { links: m.links } : {}),
   shows: { slots: Object.keys(m.slots ?? {}), pages: (m.pages ?? []).length },
 }
 const body = { name: flag('name') ?? path.basename(abs), files, manifest, changelog: flag('changelog') ?? '', ...(args.includes('--public') ? { visibility: 'public' } : {}) }
