@@ -1152,7 +1152,33 @@ export function mountPage(el, lc, { query = {} } = {}) {
   /* ── drawing ── */
   let dirty = false
   const busy = () => { const a = root.activeElement; return a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'file' }
+  /*
+   * Where everything is scrolled, kept across a redraw: the page (and whatever scrolls around this one, inside or
+   * outside a shadow root), and the panes inside it (the side panel, the map, wide tables), matched by kind and place.
+   * Without it, a click (a toggle, a status) put you back at the top.
+   */
+  const PANES = '.side, .board, .canvas, .tbl-wrap, .mat-pre, .tbl-scroll'
+  function keepScroll() {
+    const outer = []
+    for (let n = el.parentElement ?? el.getRootNode?.()?.host; n; n = n.parentElement ?? n.getRootNode?.()?.host) if (n.scrollTop || n.scrollLeft) outer.push([n, n.scrollTop, n.scrollLeft])
+    const se = globalThis.document?.scrollingElement
+    if (se) outer.push([se, se.scrollTop, se.scrollLeft])
+    const inner = [...el.querySelectorAll(PANES)].map((n, i) => [paneKey(n, i), n.scrollTop, n.scrollLeft]).filter(([, t, l]) => t || l)
+    const h = el.offsetHeight
+    if (h) el.style.minHeight = `${h}px` // the page keeps its height while it is redrawn, so nothing is clamped
+    return () => {
+      const now = new Map([...el.querySelectorAll(PANES)].map((n, i) => [paneKey(n, i), n]))
+      for (const [k, t, l] of inner) { const n = now.get(k); if (n) { n.scrollTop = t; n.scrollLeft = l } }
+      for (const [n, t, l] of outer) { if (n.scrollTop !== t) n.scrollTop = t; if (n.scrollLeft !== l) n.scrollLeft = l }
+      el.style.minHeight = ''
+    }
+  }
+  const paneKey = (n, i) => `${n.className}|${n.closest('[data-ref]')?.dataset.ref ?? ''}|${n.querySelector?.('[data-ref]')?.dataset.ref ?? i}`
   function render() {
+    const back = keepScroll()
+    try { draw() } finally { back() }
+  }
+  function draw() {
     dirty = false
     const p = project()
     if (ui.sel && !rec(ui.sel)) { ui.sel = null; ui.draft = null }
