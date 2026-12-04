@@ -131,7 +131,7 @@ export const STYLES = `
 .lab ul.pts li::marker { color: var(--muted); }
 .lab .ttab .nmw { cursor: pointer; padding: 2px 4px; }
 .lab .ttab .nmw:hover .lbl { color: var(--accent); }
-.lab .f textarea.ghost { min-height: 0; overflow: hidden; resize: none; field-sizing: content; line-height: 1.5; }
+.lab .f textarea.ghost { min-height: 0; overflow: hidden; resize: none; field-sizing: content; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lab details.sent > summary { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
 .lab details.sent[open] > summary { margin-bottom: 3px; }
 .lab .archbar { padding: 8px 12px 10px; border-top: 1px dashed var(--border); }
@@ -341,7 +341,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const input = f.date
       ? `<input type="date" class="ghost mono" data-field="${f.key}" data-ref="${esc(r.ref)}" value="${esc(v)}">`
       : f.area ? `<textarea class="ghost" data-field="${f.key}" data-ref="${esc(r.ref)}" placeholder="${esc(f.ph)}">${esc(v)}</textarea>`
-        : `<input class="ghost" data-field="${f.key}" data-ref="${esc(r.ref)}" value="${esc(v)}" placeholder="${esc(f.ph)}">`
+        // a one-line field still wraps and grows, so long text is never cut off; Enter saves it
+        : `<textarea class="ghost one" rows="1" data-field="${f.key}" data-ref="${esc(r.ref)}" placeholder="${esc(f.ph)}">${esc(v)}</textarea>`
     return `<div class="f"><label>${esc(f.label)}${f.hint ? `<span style="text-transform:none;letter-spacing:0">· ${esc(f.hint)}</span>` : ''}</label>${input}</div>`
   }
   /** The fields that have something (or were just asked for), then "+ …" for the rest. */
@@ -758,7 +759,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (ui.sel && !rec(ui.sel)) { ui.sel = null; ui.draft = null }
     try { el.innerHTML = p ? projectView(p) : overview() } catch (e) { el.innerHTML = `<p class="lc-danger">${esc(e.message)}</p>` }
     for (const box of el.querySelectorAll('[data-csv]')) loadCsv(box.dataset.csv)
-    for (const t of el.querySelectorAll('.side .f textarea')) fit(t)
+    const fitAll = () => { for (const t of el.querySelectorAll('.side .f textarea')) fit(t) }
+    fitAll(); globalThis.requestAnimationFrame?.(fitAll) // again once styles and layout have settled
   }
   /** Grow a text box to show all its text: no hidden overflow (also where field-sizing isn't supported). */
   function fit(t) { if (!t.isConnected || !t.offsetParent) return; t.style.height = 'auto'; t.style.height = `${t.scrollHeight + 2}px` }
@@ -911,6 +913,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       }
     }
     if (e.key !== 'Enter' || e.isComposing) return
+    if (t.classList?.contains('one') && !e.shiftKey) { e.preventDefault(); t.blur(); return }
     if (!t.dataset?.add) { if (t.dataset?.sel && t.classList.contains('node')) { ui.sel = t.dataset.sel; render() } return }
     if (t.tagName === 'TEXTAREA' && e.shiftKey) return
     e.preventDefault()
