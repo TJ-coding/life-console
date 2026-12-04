@@ -147,6 +147,10 @@ export const STYLES = `
 .lab .cnode.emptyx { border-style: dashed; color: var(--muted); align-items: center; justify-content: center; min-height: 40px; }
 .lab .cnode.emptyx:hover { color: var(--accent); border-color: var(--accent); }
 .lab .cnode.newx, .lab .cnode.newsub { border-color: var(--accent); border-style: dashed; cursor: default; }
+.lab .tog { flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid transparent; border-radius: 2px; background: transparent; color: var(--muted); font-size: 11px; line-height: 1; cursor: pointer; }
+.lab .tog:hover, .lab .tog:focus-visible { color: var(--accent); border-color: var(--border); outline: none; }
+.lab .tog[aria-expanded="true"] { color: var(--text); }
+.lab .nm-cell .tog { margin-top: 3px; }
 .lab .cnode .adds { gap: 6px; flex-wrap: wrap; }
 .lab .mini { border: 1px dashed var(--border); background: transparent; color: var(--muted); border-radius: 2px; padding: 1px 7px; font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
 .lab .mini:hover, .lab .mini:focus-visible { color: var(--accent); border-color: var(--accent); border-style: solid; outline: none; }
@@ -373,6 +377,11 @@ export const STYLES = `
 `
 
 /* ── the page ── */
+/**
+ * Items whose details (points, caveat, notes) the person opened: each stays open until closed, for the session
+ * (across views, projects and coming back to the page; extensions have no storage of their own to keep it longer).
+ */
+const EXPANDED = new Set()
 export function mountPage(el, lc, { query = {} } = {}) {
   const m = makeModel(lc)
   try { m.reconcile() } catch (e) { console.warn('lab: reconcile', e) }
@@ -389,7 +398,12 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const view = query.v === 'table' ? (query.t === 'split' ? 'split' : 'cascade') : query.v === 'book' ? 'book' : 'map'
   const vq = (v) => (v === 'map' ? {} : v === 'book' ? { v: 'book' } : { v: 'table', t: v === 'split' ? 'split' : '' })
   const viewQ = () => vq(view)
-  const ui = { sel: null, reveal: new Set(), draft: null, showEv: false, showSteps: false, showPts: false, cw: 0, bookX: '', bookF: '', bookDate: '', more: false, newProject: false, addingX: null, addingSub: null, menu: null }
+  const ui = { sel: null, reveal: new Set(), draft: null, showEv: false, showSteps: false, cw: 0, bookX: '', bookF: '', bookDate: '', more: false, newProject: false, addingX: null, addingSub: null, menu: null }
+  // the items whose details are open (see EXPANDED)
+  const expanded = EXPANDED
+  const saveOpen = () => {}
+  const isExp = (ref) => expanded.has(ref)
+  const tog = (r) => `<button class="tog" data-act="tog" data-ref="${esc(r.ref)}" aria-expanded="${isExp(r.ref)}" title="${isExp(r.ref) ? 'Hide' : 'Show'} its details">${isExp(r.ref) ? '▾' : '▸'}</button>`
   const byId = (type, id) => (id ? lc.data.list(type).find((r) => r.id === id) ?? null : null)
   const rec = (ref) => (ref ? lc.data.get(ref) : null)
   const projects = () => m.projects()
@@ -523,11 +537,11 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const dd = qDue(q) ? due(qDue(q)) : null
       const also = m.alsoExperiments(q.ref).filter((xx) => !m.shelved(xx))
       return `<div class="cnode q${sub ? ' subq' : ''} st-${esc(q.status)}${warn ? ' warn' : ''}${ui.sel === q.ref ? ' sel' : ''}${ui.menu === q.ref ? ' menu-open' : ''}" data-row="${sub ? 2 : 1}" data-l="${left}" data-w="${w}" data-id="${esc(q.ref)}" data-sel="${esc(q.ref)}" tabindex="0">
-        <div class="r"><span class="mono no">${no.get(q.ref)}</span><span class="spacer"></span><span class="mono tiny ${pctCls(pc)}">${pc}%</span></div>
-        <div class="nmw">${named(q, ui.showPts || ui.sel === q.ref)}</div>
+        <div class="r">${tog(q)}<span class="mono no">${no.get(q.ref)}</span><span class="spacer"></span><span class="mono tiny ${pctCls(pc)}">${pc}%</span></div>
+        <div class="nmw">${named(q, isExp(q.ref))}</div>
         <div class="r tiny meta"><span class="${warn ? 'lc-warn' : gl.toConfirm ? 'lc-info' : q.status === 'answered' ? 'lc-ok' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : gl.openSubs ? '! sub-question open' : gl.toConfirm ? '? which result answers it' : `${Q_GLYPH[q.status] ?? ''} ${esc(Q_STATUS[q.status] ?? q.status).toLowerCase()}`}</span>
           ${dd ? `<span class="mono ${dd.cls}">${icon('alarm', 'sm')}${esc(dd.text)}</span>` : ''}<span class="spacer"></span>
-          ${also.length && (ui.showPts || ui.sel === q.ref) ? `<span class="mono lc-muted" title="Experiments under other questions that also answer this one">also ${also.map((a) => esc(no.get(a.ref) ?? '')).join(', ')}</span>` : ''}
+          ${also.length && (isExp(q.ref)) ? `<span class="mono lc-muted" title="Experiments under other questions that also answer this one">also ${also.map((a) => esc(no.get(a.ref) ?? '')).join(', ')}</span>` : ''}
           ${ev ? `<span class="lc-muted" title="Results that answer it">${icon('image', 'sm')}${ev}</span>` : ''}</div>
         <div class="bar${warn ? ' warn' : ''}"><i style="width:${pc}%"></i></div>
         <div class="r adds"><button class="mini" data-act="add-x" data-ref="${esc(q.ref)}" title="Add an experiment under ${esc(no.get(q.ref))} (E)">+ Experiment</button>${sub ? '' : `<button class="mini" data-act="add-sub" data-ref="${esc(q.ref)}" title="Add a sub-question under ${esc(no.get(q.ref))} (S)">+ Sub-question</button>`}</div>
@@ -537,12 +551,12 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const d = isOpen(xx) ? due(xx.due) : null
       const dz = xx.design?.rows ? xx.design : null
       return `<div class="cnode x st-${esc(xx.status)}${ui.sel === xx.ref ? ' sel' : ''}" data-row="3" data-l="${left}" data-w="${w}" data-id="${esc(xx.ref)}" data-sel="${esc(xx.ref)}" tabindex="0">
-        <div class="r top"><span class="mono no">${no.get(xx.ref)}</span><div class="nmw">${named(xx, ui.showPts || ui.sel === xx.ref)}</div><span class="pill ${pillCls(xx)}" title="${esc(X_STATUS[xx.status] ?? '')}">${xPct(xx)}% ${X_GLYPH[xx.status] ?? ''}</span></div>
+        <div class="r top">${tog(xx)}<span class="mono no">${no.get(xx.ref)}</span><div class="nmw">${named(xx, isExp(xx.ref))}</div><span class="pill ${pillCls(xx)}" title="${esc(X_STATUS[xx.status] ?? '')}">${xPct(xx)}% ${X_GLYPH[xx.status] ?? ''}</span></div>
         <div class="r tiny meta"><span class="st st-${esc(xx.status)}">${esc((X_STATUS[xx.status] ?? '').toLowerCase())}${xx.status === 'waiting' && xx.waitingOn ? ` · ${esc(xx.waitingOn)}` : ''}</span>${outcome(xx)}
-          ${d ? `<span class="mono ${d.cls}">${icon('alarm', 'sm')}${esc(d.text)}</span>` : ''}${xx.caveat && !(ui.showPts || ui.sel === xx.ref) ? `<span class="lc-warn" title="Caveat: ${esc(xx.caveat)}">⚠</span>` : ''}<span class="spacer"></span>
+          ${d ? `<span class="mono ${d.cls}">${icon('alarm', 'sm')}${esc(d.text)}</span>` : ''}${xx.caveat && !(isExp(xx.ref)) ? `<span class="lc-warn" title="Caveat: ${esc(xx.caveat)}">⚠</span>` : ''}<span class="spacer"></span>
           ${dz ? `<span class="mono lc-muted" title="Plan table: runs with every measure filled">${icon('table', 'sm')}${runsDone(dz)}/${dz.rows.length}</span>` : ''}
-          ${m.alsoFor(xx).length && (ui.showPts || ui.sel === xx.ref) ? `<span class="mono lc-muted" title="Also answers">+${m.alsoFor(xx).map((r) => esc(no.get(r) ?? '')).join(',')}</span>` : ''}</div>
-        ${xx.caveat ? (ui.showPts || ui.sel === xx.ref ? `<div class="tiny lc-warn">⚠ ${esc(xx.caveat)}</div>` : '') : ''}
+          ${m.alsoFor(xx).length && (isExp(xx.ref)) ? `<span class="mono lc-muted" title="Also answers">+${m.alsoFor(xx).map((r) => esc(no.get(r) ?? '')).join(',')}</span>` : ''}</div>
+        ${xx.caveat ? (isExp(xx.ref) ? `<div class="tiny lc-warn">⚠ ${esc(xx.caveat)}</div>` : '') : ''}
       </div>`
     }
     /** What hangs under an experiment: its next steps (and results, with Evidence on). */
@@ -676,14 +690,14 @@ export function mountPage(el, lc, { query = {} } = {}) {
       // time bound, a status pill and done %; sub-questions and experiments indented under their question
       const cellTa = (r, k, ph, cls = '') => `<textarea class="ghost one cellta ${cls}" rows="1" data-field="${k}" data-ref="${esc(r.ref)}" placeholder="${esc(ph)}" aria-label="${esc(ph)}">${esc(r[k] ?? '')}</textarea>`
       const nameCell = (r, depth, cls) => {
-        const l = ui.showPts || ui.sel === r.ref ? pointsOf(r) : []
+        const l = isExp(r.ref) ? pointsOf(r) : []
         const same = !String(r.label ?? '').trim() && !String(r.points ?? '').trim() && l.length === 1 && l[0].length <= 60
-        return `<div class="nm-cell" style="padding-left:${depth * 20}px">${num(r)}<div class="nmw"><textarea class="ghost one cellta lbl-in ${cls}" rows="1" data-field="label" data-ref="${esc(r.ref)}" aria-label="Short label of ${esc(no.get(r.ref) ?? '')}">${esc(labelOf(r))}</textarea>${same || !l.length ? '' : `<ul class="pts">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`}</div></div>`
+        return `<div class="nm-cell" style="padding-left:${depth * 20}px">${tog(r)}${num(r)}<div class="nmw"><textarea class="ghost one cellta lbl-in ${cls}" rows="1" data-field="label" data-ref="${esc(r.ref)}" aria-label="Short label of ${esc(no.get(r.ref) ?? '')}">${esc(labelOf(r))}</textarea>${same || !l.length ? '' : `<ul class="pts">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`}</div></div>`
       }
       const pctTd = (n) => `<td class="mono ${pctCls(n)}">${n}%</td>`
       const acts = (r, extra) => `<div class="row acts">${extra}<button class="lc-btn sm icon-only" data-act="archive" data-ref="${esc(r.ref)}" title="Archive: off the map and table, kept with its results">${icon('inventory_2', 'sm')}</button><button class="lc-btn sm icon-only danger-ghost" data-act="delete" data-ref="${esc(r.ref)}" title="Delete">${icon('delete', 'sm')}</button></div>`
       const xRow = (x, depth) => `<tr class="tx st-${esc(x.status)}${sel(x)}" data-row="${esc(x.ref)}">
-        <td>${nameCell(x, depth, '')}${xNote(x) && (ui.showPts || ui.sel === x.ref) ? `<div class="tiny lc-muted note" style="padding-left:${depth * 20 + 52}px">${esc(xNote(x))}</div>` : ''}</td>
+        <td>${nameCell(x, depth, '')}${xNote(x) && (isExp(x.ref)) ? `<div class="tiny lc-muted note" style="padding-left:${depth * 20 + 72}px">${esc(xNote(x))}</div>` : ''}</td>
         <td>${cellTa(x, 'success', 'Success if…')}</td>
         <td><div class="tb">${date(x, 'start')}<span class="lc-muted">→</span>${date(x, 'due')}</div></td>
         <td>${xStat(x)}</td>${pctTd(xPct(x))}
@@ -692,7 +706,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const qRow = (q, depth) => {
         const dd = qDue(q) ? due(qDue(q)) : null
         return `<tr class="tq${depth ? ' sub' : ' g-row'} st-${esc(q.status)}${sel(q)}" data-row="${esc(q.ref)}">
-        <td>${nameCell(q, depth, depth ? '' : 'g-in')}${qNote(q).includes('lc-warn') || qNote(q).includes('lc-info') || ui.showPts || ui.sel === q.ref ? `<div class="tiny note" style="padding-left:${depth * 20 + 52}px">${qNote(q)}</div>` : ''}</td>
+        <td>${nameCell(q, depth, depth ? '' : 'g-in')}${qNote(q).includes('lc-warn') || qNote(q).includes('lc-info') || isExp(q.ref) ? `<div class="tiny note" style="padding-left:${depth * 20 + 72}px">${qNote(q)}</div>` : ''}</td>
         <td>${cellTa(q, 'answer', 'Its answer, when you have it')}</td>
         <td class="mono tiny">${dd ? `<span class="${dd.cls}">${icon('alarm', 'sm')} ${esc(dd.md)} · ${esc(dd.text)}</span>` : '<span class="lc-muted">no date</span>'}</td>
         <td>${qStatus(q)}</td>${pctTd(qPct(q))}
@@ -991,7 +1005,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
             <div class="seg" role="group" aria-label="View"><button class="${view === 'map' ? 'on' : ''}" aria-pressed="${view === 'map'}" data-act="view" data-v="map" title="The research as a top-down diagram: aim, questions, experiments">${icon('account_tree', 'sm')}Map</button><button class="${view === 'cascade' || view === 'split' ? 'on' : ''}" aria-pressed="${view === 'cascade' || view === 'split'}" data-act="view" data-v="${view === 'split' ? 'split' : 'cascade'}" title="Everything as rows you can edit in place">${icon('table_rows', 'sm')}Table</button><button class="${view === 'book' ? 'on' : ''}" aria-pressed="${view === 'book'}" data-act="view" data-v="book" title="What you did and found, by day">${icon('menu_book', 'sm')}Lab book</button></div>
             ${view === 'cascade' || view === 'split' ? `<div class="seg" role="group" aria-label="Table layout"><button class="${view === 'cascade' ? 'on' : ''}" aria-pressed="${view === 'cascade'}" data-act="view" data-v="cascade" title="One table, sub-questions and experiments indented under their question">Cascade</button><button class="${view === 'split' ? 'on' : ''}" aria-pressed="${view === 'split'}" data-act="view" data-v="split" title="A table of questions and a table of experiments">Decomposed</button></div>` : ''}
             <span class="spacer"></span>
-            ${view !== 'book' ? `<button class="lc-btn sm${ui.showPts ? ' btn-on' : ''}" data-act="toggle-pts" title="Show every item's points; otherwise only the one you select shows them">${icon('notes', 'sm')} Points</button>` : ''}
+            ${view !== 'book' ? (() => { const all = m.live(m.allQuestions(p.ref)).flatMap((q) => [q, ...m.live(m.experiments(q.ref))]); const any = all.some((r) => isExp(r.ref)); return `<button class="lc-btn sm" data-act="${any ? 'collapse-all' : 'expand-all'}" title="${any ? 'Close every item\'s details' : 'Open every item\'s details'}">${icon(any ? 'unfold_less' : 'unfold_more', 'sm')} ${any ? 'Collapse all' : 'Expand all'}</button>` })() : ''}
             ${view === 'map' ? `<button class="lc-btn sm${ui.showSteps ? ' btn-on' : ''}" data-act="toggle-steps" title="Show each experiment's next steps">${icon('checklist', 'sm')} Next steps</button><button class="lc-btn sm${ui.showEv ? ' btn-on' : ''}" data-act="toggle-ev" title="Show each experiment's figures and files">${icon('image', 'sm')} Evidence</button>` : ''}
             ${view !== 'book' ? '<button class="lc-btn sm" data-act="add-q">+ RQ</button>' : ''}
           </div>
@@ -1174,7 +1188,12 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (act === 'dz-add' && r) { m.addRun(r); render(); focusSoon('table.dz tr:last-child input') }
       else if (act === 'dz-rm' && r) { m.removeRun(r, Number(t.dataset.i)); render() }
       else if (act === 'dz-result' && r) { m.designToResult(r); ui.reveal.add(`${r.id}:result`); lc.ui.toast('Saved with the results'); render() }
-      else if (act === 'toggle-pts') { ui.showPts = !ui.showPts; render() }
+      else if (act === 'tog' && r) { if (expanded.has(r.ref)) expanded.delete(r.ref); else expanded.add(r.ref); saveOpen(); render() }
+      else if (act === 'expand-all' || act === 'collapse-all') {
+        const all = m.live(m.allQuestions(project().ref)).flatMap((q) => [q, ...m.live(m.experiments(q.ref))])
+        for (const x of all) { if (act === 'expand-all') expanded.add(x.ref); else expanded.delete(x.ref) }
+        saveOpen(); render()
+      }
       else if (act === 'toggle-steps') { ui.showSteps = !ui.showSteps; render() }
       else if (act === 'step' && r) { ui.sel = r.ref; render(); focusSoon('.side [data-add="todo"]') }
       else if (act === 'book-add') addBookEntry()
