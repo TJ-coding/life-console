@@ -231,6 +231,52 @@ export function makeModel(lc) {
       }
     },
 
+    /** Make or remake an experiment's plan table; Varies and Measures are filled from it when empty. */
+    setDesign(x, { vars, measures, mode }) {
+      const old = x.design?.vars ? x.design : null
+      const dz = { vars, measures, mode: mode === 'list' ? 'list' : 'grid', ...(old?.resultRef ? { resultRef: old.resultRef } : {}) }
+      dz.rows = designRows(dz, old)
+      const patch = { design: dz }
+      if (!String(x.iv ?? '').trim() && vars.length) patch.iv = vars.map((v) => `${v.name}${v.values.length ? ` (${v.values.length})` : ''}`).join(', ')
+      if (!String(x.dv ?? '').trim() && measures.length) patch.dv = measures.join(', ')
+      return d.update(x.ref, patch)
+    },
+    setDesignCell(x, i, j, v) {
+      const dz = x.design
+      if (!dz?.rows?.[i] || j < 0 || j >= dz.vars.length + dz.measures.length) return x
+      const rows = dz.rows.map((r) => [...r])
+      rows[i][j] = String(v ?? '').trim().slice(0, TABLE_MAX.cell)
+      return d.update(x.ref, { design: { ...dz, rows } })
+    },
+    /** Cells pasted from a spreadsheet, from cell (i, j) right and down; rows past the end are left out. */
+    pasteDesign(x, i, j, grid) {
+      const dz = x.design
+      if (!dz) return x
+      const w = dz.vars.length + dz.measures.length
+      const rows = dz.rows.map((r) => [...r])
+      grid.forEach((line, a) => line.forEach((v, b) => { if (rows[i + a] && j + b < w) rows[i + a][j + b] = String(v ?? '').trim().slice(0, TABLE_MAX.cell) }))
+      return d.update(x.ref, { design: { ...dz, rows } })
+    },
+    addRun(x) {
+      const dz = x.design
+      if (!dz || dz.rows.length >= TABLE_MAX.rows) return x
+      const last = dz.rows.at(-1)
+      return d.update(x.ref, { design: { ...dz, rows: [...dz.rows, [...dz.vars.map((_, i) => last?.[i] ?? ''), ...dz.measures.map(() => '')]] } })
+    },
+    removeRun(x, i) { const dz = x.design; return dz ? d.update(x.ref, { design: { ...dz, rows: dz.rows.filter((_, k) => k !== i) } }) : x },
+    clearDesign(x) { return d.update(x.ref, { design: null }) },
+    /** Save (or update) the plan table as the experiment's result table. */
+    designToResult(x, title) {
+      const dz = x.design
+      if (!dz) return null
+      const rows = [designHeader(dz), ...dz.rows]
+      const had = dz.resultRef ? d.get(dz.resultRef) : null
+      if (had) { m.updateTable(had, { rows }); return had }
+      const ev = m.addTable(x, { title: title || `${x.label || x.title}: results`, rows })
+      d.update(x.ref, { design: { ...dz, resultRef: ev.ref } })
+      return ev
+    },
+
     /** Upload a file as evidence for an experiment. */
     async addEvidence(x, file) {
       const meta = await lc.files.upload(file)
@@ -279,6 +325,61 @@ export function makeModel(lc) {
 }
 
 export const TABLE_MAX = { rows: 200, cols: 30, cell: 200 }
+
+/*
+ * An experiment's plan table (its `design`), made while planning: what varies (each variable and its values), what
+ * is measured (empty columns), and one row per run. Runs are every combination, or listed by hand; either way the
+ * rows can be edited. Filled in as results come, then saved as the experiment's result table.
+ *   design: { vars: [{ name, values: ['1e-4', …] }], measures: ['accuracy', …], mode: 'grid' | 'list',
+ *             rows: [[var values…, measure values…]], resultRef? }
+ */
+const NUM = '-?\\d+(?:\\.\\d+)?(?:e[-+]?\\d+)?'
+const RANGE = new RegExp(`^(${NUM})\\s*(?:–|—|\\.\\.|\\bto\\b|-)\\s*(${NUM})(?:\\s*(?:step|by)\\s*(${NUM}))?$`, 'i')
+/** "1e-4, 3e-4" → two values; "0–32 step 4" → 0, 4 … 32 ("0-3" steps by 1). At most TABLE_MAX.rows values. */
+export function expandValues(text) {
+  const out = []
+  for (const tok of String(text ?? '').split(/[,;]/).map((x) => x.trim()).filter(Boolean)) {
+    const r = tok.match(RANGE)
+    if (r) {
+      const a = Number(r[1]), b = Number(r[2]), st = Math.abs(Number(r[3] ?? 1)) || 1
+      const dec = Math.max(...[r[1], r[2], r[3] ?? '1'].map((x) => (/e/i.test(x) ? 0 : (x.split('.')[1] ?? '').length)))
+      for (let i = 0, v = a; (a <= b ? v <= b + 1e-9 : v >= b - 1e-9) && out.length < TABLE_MAX.rows; i++, v = a + (a <= b ? 1 : -1) * i * st) out.push(String(Number(v.toFixed(dec))))
+    } else out.push(tok.slice(0, TABLE_MAX.cell))
+    if (out.length >= TABLE_MAX.rows) break
+  }
+  return out
+}
+/** "name: values" per line → variables (a line without values is a variable you'll fill in per run). */
+export function parseVars(text) {
+  return String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, TABLE_MAX.cols).map((l) => {
+    const i = l.indexOf(':')
+    return i < 0 ? { name: l.slice(0, 60), values: [] } : { name: l.slice(0, i).trim().slice(0, 60) || 'variable', values: expandValues(l.slice(i + 1)) }
+  })
+}
+export const parseMeasures = (text) => String(text ?? '').split(/[\n,]/).map((x) => x.trim().slice(0, 60)).filter(Boolean).slice(0, TABLE_MAX.cols)
+/** How many runs every combination makes. */
+export const gridSize = (vars) => vars.reduce((n, v) => n * Math.max(1, v.values.length), vars.length ? 1 : 0)
+/**
+ * The runs for a design: every combination (grid) or, listed by hand, the rows there were (a new list starts with
+ * one row per value of the first variable). Measures already typed in are kept for a run that is still there.
+ */
+export function designRows({ vars, measures, mode }, old = null) {
+  const nv = vars.length, nm = measures.length
+  let runs
+  if (mode === 'grid') {
+    if (gridSize(vars) > TABLE_MAX.rows) throw new Error(`${gridSize(vars)} runs: more than ${TABLE_MAX.rows}. Use fewer values, or list the runs yourself.`)
+    runs = vars.reduce((acc, v) => acc.flatMap((row) => (v.values.length ? v.values : ['']).map((x) => [...row, x])), [[]])
+  } else if (old?.rows?.length) runs = old.rows.map((r) => old.vars.map((ov, i) => r[i] ?? '')).map((r) => vars.map((v) => r[old.vars.findIndex((ov) => ov.name === v.name)] ?? ''))
+  else runs = (vars[0]?.values.length ? vars[0].values : ['']).map((x) => vars.map((v, i) => (i === 0 ? x : v.values.length === 1 ? v.values[0] : '')))
+  const kept = new Map((old?.rows ?? []).map((r) => [JSON.stringify(old.vars.map((ov, i) => [ov.name, r[i]])), r]))
+  return runs.slice(0, TABLE_MAX.rows).map((r) => {
+    const was = kept.get(JSON.stringify(vars.map((v, i) => [v.name, r[i]])))
+    return [...r, ...measures.map((mm) => (was && old.measures.includes(mm) ? was[old.vars.length + old.measures.indexOf(mm)] ?? '' : ''))]
+  })
+}
+/** Runs with every measure filled in. */
+export const runsDone = (dz) => (dz?.rows ?? []).filter((r) => dz.measures.length && dz.measures.every((_, j) => String(r[dz.vars.length + j] ?? '').trim())).length
+export const designHeader = (dz) => [...dz.vars.map((v) => v.name), ...dz.measures]
 /** Trimmed, rectangular, within TABLE_MAX; empty trailing rows dropped. */
 export function cleanRows(rows) {
   const r = (Array.isArray(rows) ? rows : []).slice(0, TABLE_MAX.rows).map((row) => (Array.isArray(row) ? row : []).slice(0, TABLE_MAX.cols).map((c) => String(c ?? '').trim().slice(0, TABLE_MAX.cell)))

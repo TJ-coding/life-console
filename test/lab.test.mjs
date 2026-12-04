@@ -7,7 +7,7 @@ import { createDataDoor } from '../src/sdk/data.js'
 import { vocabOf } from '../src/sdk/manifest.js'
 import { checkFiles } from '../src/sdk/files.js'
 import { checkFilesCode } from '../server/registry.mjs'
-import { makeModel, TYPES, questionGlance } from '../extensions/lab/model.js'
+import { makeModel, TYPES, questionGlance, expandValues, parseVars, runsDone } from '../extensions/lab/model.js'
 import { brief, resolve, todayLine, cleanBrief } from '../server/mcp-brief.mjs'
 import { BRIEF } from '../extensions/lab/agents.js'
 import { parseCsv, tableTex, figureTex, tex, slug, kindOf } from '../extensions/lab/latex.js'
@@ -317,4 +317,35 @@ test('lab: archiving sets a question or experiment aside: off Today and Deadline
   m.setArchived(m.get(q2.ref), false)
   m.reconcile()
   assert.deepEqual(state.deadlines.map((d) => d.title).sort(), ['Experiment: B'])
+})
+
+test('lab: a plan table: ranges, every combination or a list, results kept when the plan changes, saved as a result', () => {
+  assert.deepEqual(expandValues('0–32 step 8'), ['0', '8', '16', '24', '32'])
+  assert.deepEqual(expandValues('1e-4, 3e-4'), ['1e-4', '3e-4'])
+  assert.deepEqual(expandValues('0.1-0.3 step 0.1'), ['0.1', '0.2', '0.3'])
+  const { m } = setup()
+  const q = m.addQuestion(m.addProject('P').ref, 'Q')
+  let x = m.update(m.addExperiment(q.ref, 'Sweep'), { controls: 'Llama-3-8B' })
+  x = m.setDesign(x, { vars: parseVars('lr: 1e-4, 3e-4\nlayer: 0-8 step 4'), measures: ['acc'], mode: 'grid' })
+  assert.equal(x.design.rows.length, 6)
+  assert.equal(x.iv, 'lr (2), layer (3)', 'Varies filled from the plan')
+  assert.equal(x.dv, 'acc')
+  x = m.setDesignCell(x, 1, 2, '0.91')
+  x = m.pasteDesign(x, 2, 2, [['0.88'], ['0.80']])
+  assert.equal(runsDone(x.design), 3)
+  x = m.setDesign(x, { vars: parseVars('lr: 1e-4, 3e-4\nlayer: 0-12 step 4'), measures: ['acc', 'loss'], mode: 'grid' })
+  assert.equal(x.design.rows.length, 8)
+  assert.deepEqual(x.design.rows[1], ['1e-4', '4', '0.91', ''], 'a run still in the plan keeps its result')
+  assert.throws(() => m.setDesign(x, { vars: parseVars('a: 0-20\nb: 0-20'), measures: [], mode: 'grid' }), /more than 200/)
+  x = m.addRun(m.get(x.ref))
+  assert.equal(x.design.rows.length, 9)
+  const ev = m.designToResult(x)
+  assert.deepEqual(ev.rows[0], ['lr', 'layer', 'acc', 'loss'])
+  assert.equal(m.evidence(x.ref).length, 1)
+  x = m.setDesignCell(m.get(x.ref), 0, 2, '0.7')
+  m.designToResult(x)
+  assert.equal(m.evidence(x.ref).length, 1, 'updated, not a second table')
+  assert.equal(m.evidence(x.ref)[0].rows[1][2], '0.7')
+  const l = m.setDesign(m.addExperiment(q.ref, 'Hand-picked'), { vars: parseVars('model: gpt2, llama\nseed: 0'), measures: ['acc'], mode: 'list' })
+  assert.deepEqual(l.design.rows, [['gpt2', '0', ''], ['llama', '0', '']])
 })
