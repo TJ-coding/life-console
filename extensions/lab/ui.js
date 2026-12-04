@@ -7,7 +7,7 @@
 //   Project: which questions are open, and what is each one's experiment doing? what's due next?
 //   Selected experiment: what's the plan so far, what happened, what backs it?
 //   Overview: what's due next, and where does each project stand?
-import { parseVars, parseMeasures, gridSize, runsDone, TABLE_MAX } from './model.js'
+import { parseVars, parseMeasures, gridSize, runsDone, designOf, TABLE_MAX } from './model.js'
 import { makeModel, cleanRows, Q_STATUS, X_STATUS, STAGES, isOpen, isActive, daysTo, todayISO, questionGlance, T } from './model.js'
 import { figureTex, tableTex, parseCsv, bytes } from './latex.js'
 
@@ -468,8 +468,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const X_PCT = { idea: 0, planned: 0, running: 40, waiting: 40, analysing: 75, done: 100 }
   function xPct(x) {
     if (x.status === 'done') return 100
-    const dz = x.design
-    if (dz?.rows?.length && dz.measures?.length) return Math.min(95, Math.round((100 * runsDone(dz)) / dz.rows.length))
+    const rn = m.runs(x)
+    if (rn.total) return Math.min(95, Math.round((100 * rn.done) / rn.total))
     return X_PCT[x.status] ?? 0
   }
   function qPct(q) {
@@ -551,12 +551,12 @@ export function mountPage(el, lc, { query = {} } = {}) {
     }
     const xNode = (xx, left, w) => {
       const d = isOpen(xx) ? due(xx.due) : null
-      const dz = xx.design?.rows ? xx.design : null
+      const rn = m.runs(xx)
       return `<div class="cnode x st-${esc(xx.status)}${ui.sel === xx.ref ? ' sel' : ''}" data-row="3" data-l="${left}" data-w="${w}" data-id="${esc(xx.ref)}" data-sel="${esc(xx.ref)}" tabindex="0">
         <div class="r top">${tog(xx)}<span class="mono no">${no.get(xx.ref)}</span><div class="nmw">${named(xx, isExp(xx.ref))}</div></div>
         <div class="r tiny meta"><span class="st st-${esc(xx.status)}">${esc((X_STATUS[xx.status] ?? '').toLowerCase())}${xx.status === 'waiting' && xx.waitingOn ? ` · ${esc(xx.waitingOn)}` : ''}</span>${outcome(xx)}
           ${d ? `<span class="mono ${d.cls}">${icon('alarm', 'sm')}${esc(d.text)}</span>` : ''}${xx.caveat && !(isExp(xx.ref)) ? `<span class="lc-warn" title="Caveat: ${esc(xx.caveat)}">⚠</span>` : ''}<span class="spacer"></span>
-          ${dz ? `<span class="mono lc-muted" title="Plan table: runs with every measure filled">${icon('table', 'sm')}${runsDone(dz)}/${dz.rows.length}</span>` : ''}
+          ${rn.total ? `<span class="mono lc-muted" title="Plan tables: runs with every measure filled">${icon('table', 'sm')}${rn.done}/${rn.total}</span>` : ''}
           <span class="pill ${pillCls(xx)}" title="${esc(X_STATUS[xx.status] ?? '')}">${xPct(xx)}% ${X_GLYPH[xx.status] ?? ''}</span>${m.alsoFor(xx).length && (isExp(xx.ref)) ? `<span class="mono lc-muted" title="Also answers">+${m.alsoFor(xx).map((r) => esc(no.get(r) ?? '')).join(',')}</span>` : ''}</div>
         ${xx.caveat ? (isExp(xx.ref) ? `<div class="tiny lc-warn">⚠ ${esc(xx.caveat)}</div>` : '') : ''}
       </div>`
@@ -765,31 +765,28 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const n = gridSize(vars)
     return n > TABLE_MAX.rows ? `${n} runs: more than ${TABLE_MAX.rows}. Use fewer values, or list the runs yourself.` : `${n} run${n === 1 ? '' : 's'} · ${vars.map((v) => `${Math.max(1, v.values.length)} ${v.name}`).join(' × ')}`
   }
-  function designSec(x) {
-    const dz = x.design?.vars ? x.design : null
-    if (ui.dz?.ref === x.ref) {
-      const dr = ui.dz
-      return `<div class="sec dz-ed"><div class="h">Plan table</div>
+  /** The plan table's two boxes and a choice: a new plan table for an experiment, or a plan table's variables changed. */
+  function planEditor() {
+    const dr = ui.dz
+    return `<div class="dz-ed"><div class="tiny upper lc-muted">${dr.editRef ? 'Change the plan' : 'New plan table'}</div>
+        ${dr.editRef ? '' : `<input class="ghost" data-dz="title" value="${esc(dr.title ?? '')}" placeholder="Caption, e.g. Skew by layer and learning rate" aria-label="Caption">`}
         <div class="f"><label>What varies <span style="text-transform:none;letter-spacing:0">one per line · name: values or a range</span></label><textarea class="ghost" rows="2" data-dz="vars" placeholder="learning rate: 1e-4, 3e-4, 1e-3&#10;layer: 0–32 step 4" aria-label="What varies">${esc(dr.vars)}</textarea></div>
         <div class="f"><label>What you measure <span style="text-transform:none;letter-spacing:0">one per line · left empty to fill in</span></label><textarea class="ghost" rows="2" data-dz="measures" placeholder="accuracy&#10;k-occurrence skew" aria-label="What you measure">${esc(dr.measures)}</textarea></div>
         <div class="seg" role="group" aria-label="Runs"><button class="${dr.mode !== 'list' ? 'on' : ''}" data-act="dz-mode" data-v="grid" title="One run for each combination of the values">Every combination</button><button class="${dr.mode === 'list' ? 'on' : ''}" data-act="dz-mode" data-v="list" title="Start from a short list and add the runs you want">List the runs myself</button></div>
         <div class="tiny lc-muted" data-dz-count>${esc(dzCount(dr))}</div>
-        <div class="chips"><button class="lc-btn sm" data-act="dz-make" data-ref="${esc(x.ref)}">${dz ? 'Update table' : 'Make table'}</button><button class="addx" data-act="dz-cancel">Cancel</button><span class="spacer"></span>${dz ? `<button class="addx" data-act="dz-clear" data-ref="${esc(x.ref)}" title="Remove the plan table (a saved result table stays)">Remove table</button>` : ''}</div>
+        <div class="chips"><button class="lc-btn sm" data-act="dz-make" data-ref="${esc(dr.editRef ?? dr.ref)}">${dr.editRef ? 'Update table' : 'Make table'}</button><button class="addx" data-act="dz-cancel">Cancel</button></div>
       </div>`
-    }
-    if (!dz) return `<div class="chips"><button class="chip-add" data-act="dz-edit" data-ref="${esc(x.ref)}" title="What varies, over which values, and what you'll measure: one row per run">+ Plan table</button></div>`
-    const nv = dz.vars.length
-    const cell = (v, i, j, meas) => `<td class="${meas ? 'meas' : ''}"><input class="ghost mono" data-dcell="${i},${j}" data-ref="${esc(x.ref)}" value="${esc(v)}" size="${Math.max(4, String(v).length + 1)}"${meas ? ' placeholder="—"' : ''} aria-label="${esc(meas ? dz.measures[j - nv] : dz.vars[j].name)}, run ${i + 1}"></td>`
-    const res = dz.resultRef ? rec(dz.resultRef) : null
-    return `<div class="sec"><div class="h">Plan table <span class="spacer"></span><span class="mono">${runsDone(dz)}/${dz.rows.length} runs filled</span></div>
-      ${x.controls ? `<div class="tiny lc-muted">Fixed: ${esc(x.controls)}</div>` : ''}
-      <div class="tbl-wrap"><table class="tbl dz"><tr><th></th>${dz.vars.map((v) => `<th>${esc(v.name)}</th>`).join('')}${dz.measures.map((mm) => `<th class="meas">${esc(mm)}</th>`).join('')}<th></th></tr>
-        ${dz.rows.map((r, i) => `<tr><td class="mono tiny lc-muted">${i + 1}</td>${r.map((v, j) => cell(v, i, j, j >= nv)).join('')}<td><button class="addx" data-act="dz-rm" data-ref="${esc(x.ref)}" data-i="${i}" title="Remove this run">×</button></td></tr>`).join('')}
-      </table></div>
-      <div class="chips"><button class="chip-add" data-act="dz-add" data-ref="${esc(x.ref)}">+ Run</button><button class="chip-add" data-act="dz-edit" data-ref="${esc(x.ref)}">Edit variables</button><span class="spacer"></span>
-        <button class="lc-btn sm" data-act="dz-result" data-ref="${esc(x.ref)}" title="${res ? 'Copy the table as it is now into its result table' : 'Keep it with the results: a captioned table with LaTeX'}">${icon('table', 'sm')} ${res ? 'Update result table' : 'Save as result table'}</button></div>
-      <div class="tiny lc-muted">Type or paste results into the shaded columns (cells from a spreadsheet fill right and down).</div>
-    </div>`
+  }
+  /** A typed table, edited in place: one box per cell; a plan table's measure columns are shaded. */
+  function gridHtml(e) {
+    const rows = e.rows ?? []
+    if (!rows.length) return ''
+    const nv = e.design?.vars ? e.design.vars.length : rows[0].length
+    const meas = (j) => e.design?.vars && j >= nv
+    const cell = (v, i, j) => `<td class="${meas(j) ? 'meas' : ''}"><input class="ghost mono" data-tcell="${i},${j}" data-ref="${esc(e.ref)}" value="${esc(v)}" size="${Math.max(4, String(v).length + 1)}"${meas(j) ? ' placeholder="—"' : ''} aria-label="${esc(rows[0][j] ?? '')}, row ${i + 1}"></td>`
+    return `<div class="tbl-wrap"><table class="tbl dz"><tr><th></th>${rows[0].map((h, j) => `<th class="${meas(j) ? 'meas' : ''}">${esc(h)}</th>`).join('')}<th></th></tr>
+        ${rows.slice(1).map((r, i) => `<tr><td class="mono tiny lc-muted">${i + 1}</td>${r.map((v, j) => cell(v, i, j)).join('')}<td><button class="addx" data-act="row-rm" data-ref="${esc(e.ref)}" data-i="${i}" title="Remove this row">×</button></td></tr>`).join('')}
+      </table></div>`
   }
   function sideView(p) {
     const r = rec(ui.sel)
@@ -855,20 +852,22 @@ export function mountPage(el, lc, { query = {} } = {}) {
       ${forms(x, { what: 'Full description', ph: 'What it tests&#10;How&#10;What would count as success' })}
       <div class="seg" role="group" aria-label="Status">${['planned', 'running', 'waiting', 'analysing', 'done'].map((k) => `<button class="${x.status === k ? 'on' : ''}" data-act="set" data-k="status" data-v="${k}" data-ref="${esc(x.ref)}">${X_GLYPH[k]} ${esc(X_STATUS[k])}</button>`).join('')}</div>
       ${grow(x, X_FIELDS)}
-      ${designSec(x)}
       <div class="sec"><div class="h">Where the work lives</div>${grow(x, WHERE_FIELDS)}</div>
-      ${showResult ? `<div class="sec res-sec"><div class="h">Results</div>
-        <div class="seg" role="group" aria-label="Outcome">${[['supports', '✓ Supports'], ['refutes', '✗ Refutes'], ['inconclusive', '~ Inconclusive']].map(([k, v]) => `<button class="${x.outcome === k ? 'on' : ''}" data-act="set" data-k="outcome" data-v="${x.outcome === k ? '' : k}" data-ref="${esc(x.ref)}">${v}</button>`).join('')}</div>
-        ${grow(x, [{ key: 'results', label: 'What happened', ph: 'Numbers, observations, surprises', area: true }])}
+      <div class="sec res-sec"><div class="h">Tables & results <span class="spacer"></span><span style="text-transform:none;letter-spacing:0">${evs.length ? `${evs.length}` : 'plan a table, or add what came out'}</span></div>
+        ${showResult ? `<div class="seg" role="group" aria-label="Outcome">${[['supports', '✓ Supports'], ['refutes', '✗ Refutes'], ['inconclusive', '~ Inconclusive']].map(([k, v]) => `<button class="${x.outcome === k ? 'on' : ''}" data-act="set" data-k="outcome" data-v="${x.outcome === k ? '' : k}" data-ref="${esc(x.ref)}">${v}</button>`).join('')}</div>
+        ${grow(x, [{ key: 'results', label: 'What happened', ph: 'Numbers, observations, surprises', area: true }])}` : ''}
         ${evs.map((e) => resultItem(e, [q, ...also].filter(Boolean), e.kind in nums ? ++nums[e.kind] : 0)).join('')}
         ${ui.draft?.ref === x.ref ? tableEditor() : ''}
+        ${ui.dz?.ref === x.ref && !ui.dz.editRef ? planEditor() : ''}
         <div class="chips">
+          ${ui.dz?.ref === x.ref ? '' : `<button class="chip-add" data-act="dz-new" data-ref="${esc(x.ref)}" title="What varies, over which values, and what you'll measure: one row per run">+ Plan table</button>`}
+          ${ui.draft?.ref === x.ref ? '' : `<button class="chip-add" data-act="new-table" data-ref="${esc(x.ref)}" title="Type or paste a table">+ Table</button>`}
           <label class="chip-add">+ Figure<input type="file" accept="image/*,application/pdf" multiple data-upload="${esc(x.ref)}" hidden></label>
-          ${ui.draft?.ref === x.ref ? '' : `<button class="chip-add" data-act="new-table" data-ref="${esc(x.ref)}">+ Table</button>`}
           <label class="chip-add">+ Data file<input type="file" multiple data-upload="${esc(x.ref)}" hidden></label>
+          ${showResult ? '' : `<button class="chip-add" data-reveal="result" data-ref="${esc(x.ref)}">+ Outcome</button>`}
         </div>
         <div class="tiny lc-muted">Paste a screenshot or cells from Excel or Sheets into this panel, or drop files on it (10 MB each).</div>
-      </div>` : ''}
+      </div>
       <div class="sec"><div class="h">Log</div>
         <input class="ghost" data-add="log" data-ref="${esc(x.ref)}" placeholder="What did you do? (Enter)" aria-label="Log entry">
         ${log.length ? `<ul class="log">${log.slice(0, ui.reveal.has(`${x.id}:alllog`) ? 300 : 3).map((e) => `<li>${ui.logDate === `${x.id}:${e.id}` ? `<input type="date" class="ghost mono tiny" data-logdate="${esc(e.id)}" data-ref="${esc(x.ref)}" value="${esc(localDay(e.at))}" max="${todayISO()}" aria-label="Date of this entry">` : `<button class="addx mono tiny lc-muted logday" data-act="logdate" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="${esc(localDay(e.at))}: click to change the date">${esc(localDay(e.at).slice(5).replace('-', '/'))}</button>`}<span style="flex:1">${esc(e.text)}</span><button class="addx" data-act="unlog" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="Remove">×</button></li>`).join('')}</ul>${log.length > 3 && !ui.reveal.has(`${x.id}:alllog`) ? `<button class="addx" data-reveal="alllog" data-ref="${esc(x.ref)}">Show all ${log.length}</button>` : ''}` : ''}
@@ -881,7 +880,6 @@ export function mountPage(el, lc, { query = {} } = {}) {
         </div>
       </div>
       <div class="sec"><div class="chips">
-        ${!showResult ? `<button class="chip-add" data-reveal="result" data-ref="${esc(x.ref)}">+ Results: figures, tables</button>` : ''}
         <span class="spacer"></span>
         <select class="tiny" data-act="move" data-ref="${esc(x.ref)}" title="Move to another research question">${allQs.map((qq) => `<option value="${esc(qq.ref)}"${qq.ref === q?.ref ? ' selected' : ''}>→ ${esc(no.get(qq.ref))} ${esc(clip(labelOf(qq), 40))}</option>`).join('')}</select>
         <button class="lc-btn sm" data-act="set" data-k="status" data-v="${x.status === 'abandoned' ? 'planned' : 'abandoned'}" data-ref="${esc(x.ref)}">${x.status === 'abandoned' ? 'Reopen' : 'Abandon'}</button>
@@ -905,7 +903,11 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const what = n ? `${{ figure: 'Figure', table: 'Table', data: 'Data', doc: 'Doc' }[e.kind]} ${n}` : 'File'
     let body = ''
     if (isImage(e)) body = `<a href="${esc(url(e.fileId))}" target="_blank" rel="noopener" title="Open the full-resolution file"><img class="fig" src="${esc(thumb(e.fileId))}" alt="${esc(e.title)}" loading="lazy"></a>`
-    else if (e.rows) body = tableHtml(e.rows)
+    else if (e.rows) {
+      const dz = designOf(e)
+      body = ui.dz?.editRef === e.ref ? planEditor() : `${dz ? `<div class="tiny lc-muted mono">${runsDone(dz)}/${dz.rows.length} runs filled${dz.vars.length ? ` · varies ${esc(dz.vars.map((v) => v.name).join(', '))}` : ''}</div>` : ''}${gridHtml(e)}
+        <div class="chips"><button class="chip-add" data-act="row-add" data-ref="${esc(e.ref)}">+ ${dz ? 'Run' : 'Row'}</button>${dz ? `<button class="chip-add" data-act="dz-edit" data-ref="${esc(e.ref)}">Change the plan</button>` : ''}</div>`
+    }
     else if (e.kind === 'table') body = csvRows.has(e.fileId) ? tableHtml(csvRows.get(e.fileId)) : `<div class="tiny lc-muted" data-csv="${esc(e.fileId)}">Loading table…</div>`
     else body = `<div class="file">${icon('description', 'sm')}<span class="mono tiny">${esc(e.name)} · ${esc(bytes(e.size))}</span></div>`
     const answered = qs.some((q) => m.supports(e, q.ref))
@@ -917,7 +919,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       <div class="acts">
         ${qs.map((q) => { const rq = nos.get(q.ref) ?? ''; const on = m.supports(e, q.ref); return `<button class="lc-btn sm${on ? ' primary' : ''}" data-act="supports" data-ref="${esc(e.ref)}" data-q="${esc(q.ref)}" title="Mark it as evidence that answers ${esc(rq)}">${on ? `✓ Answers ${esc(rq)}` : `Answers ${esc(rq)}?`}</button>` }).join('')}
         ${e.kind === 'figure' || e.kind === 'table' ? `<button class="lc-btn sm" data-act="latex" data-ref="${esc(e.ref)}">Copy LaTeX</button>` : ''}
-        ${e.rows ? `<button class="lc-btn sm" data-act="edit-table" data-ref="${esc(e.ref)}">Edit</button>` : `<a class="lc-btn sm" href="${esc(url(e.fileId, true))}" download="${esc(e.name)}" title="Download">${icon('download', 'sm')}</a>`}
+        ${e.rows ? (e.design?.vars ? '' : `<button class="lc-btn sm" data-act="edit-table" data-ref="${esc(e.ref)}" title="Replace it with pasted or typed text">Edit as text</button>`) : `<a class="lc-btn sm" href="${esc(url(e.fileId, true))}" download="${esc(e.name)}" title="Download">${icon('download', 'sm')}</a>`}
         ${e.caveat || ui.reveal.has(`${e.id}:caveat`) ? '' : `<button class="chip-add" data-reveal="caveat" data-ref="${esc(e.ref)}" title="What limits how far it can be trusted">+ Caveat</button>`}
         <span class="spacer"></span>
         <input class="ghost mono tiny" style="width:120px" data-field="label" data-ref="${esc(e.ref)}" value="${esc(e.label ?? '')}" placeholder="Label" title="Your label for it, kept as typed (e.g. Table 35.1); also its LaTeX \\label" aria-label="Label">
@@ -1104,13 +1106,13 @@ export function mountPage(el, lc, { query = {} } = {}) {
   /** Paste into the experiment panel: an image becomes a figure, cells from a spreadsheet a new table. */
   async function onPaste(e) {
     const t = e.target
-    if (t.dataset?.dcell) {
+    if (t.dataset?.tcell) {
       const text = e.clipboardData?.getData('text/plain') ?? ''
       if (!/[\t\n]/.test(text.trim())) return // one value: the box takes it
       e.preventDefault()
       const grid = text.replace(/\r/g, '').replace(/\n$/, '').split('\n').map((l) => l.split('\t'))
-      const [i, j] = t.dataset.dcell.split(',').map(Number)
-      m.pasteDesign(rec(t.dataset.ref), i, j, grid); render()
+      const [i, j] = t.dataset.tcell.split(',').map(Number)
+      m.pasteTable(rec(t.dataset.ref), i, j, grid); render()
       return
     }
     const zone = e.target.closest?.('[data-paste]')
@@ -1163,10 +1165,10 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (act === 'also' && r) { m.toggleAlso(r, t.dataset.q); render() }
       else if (act === 'add-x') startAdd('x', t.dataset.ref)
       else if (act === 'toggle-ev') { ui.showEv = !ui.showEv; render() }
-      else if (act === 'dz-edit' && r) {
-        const dz = r.design?.vars ? r.design : null
-        ui.dz = dz ? { ref: r.ref, vars: dz.vars.map((v) => `${v.name}: ${v.values.join(', ')}`).join('\n'), measures: dz.measures.join('\n'), mode: dz.mode }
-          : { ref: r.ref, vars: '', measures: '', mode: 'grid' }
+      else if (act === 'dz-new' && r) { ui.dz = { ref: r.ref, editRef: null, title: '', vars: '', measures: '', mode: 'grid' }; render(); focusSoon('[data-dz="vars"]') }
+      else if (act === 'dz-edit' && r?.design?.vars) {
+        const dz = r.design
+        ui.dz = { ref: m.parentRef(r), editRef: r.ref, vars: dz.vars.map((v) => `${v.name}: ${v.values.join(', ')}`).join('\n'), measures: (dz.measures ?? []).join('\n'), mode: dz.mode }
         render(); focusSoon('[data-dz="vars"]')
       }
       else if (act === 'dz-mode' && ui.dz) { ui.dz.mode = t.dataset.v; render() }
@@ -1174,12 +1176,12 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (act === 'dz-make' && r && ui.dz) {
         const vars = parseVars(ui.dz.vars)
         if (!vars.length) { lc.ui.toast('Add what varies first: one per line, name: values'); return }
-        m.setDesign(r, { vars, measures: parseMeasures(ui.dz.measures), mode: ui.dz.mode }); ui.dz = null; render()
+        const plan = { vars, measures: parseMeasures(ui.dz.measures), mode: ui.dz.mode }
+        if (ui.dz.editRef) m.replan(r, plan); else m.addPlanTable(r, { ...plan, title: ui.dz.title })
+        ui.dz = null; render()
       }
-      else if (act === 'dz-clear' && r) { m.clearDesign(r); ui.dz = null; render() }
-      else if (act === 'dz-add' && r) { m.addRun(r); render(); focusSoon('table.dz tr:last-child input') }
-      else if (act === 'dz-rm' && r) { m.removeRun(r, Number(t.dataset.i)); render() }
-      else if (act === 'dz-result' && r) { m.designToResult(r); ui.reveal.add(`${r.id}:result`); lc.ui.toast('Saved with the results'); render() }
+      else if (act === 'row-add' && r) { m.addRow(r); render(); focusSoon(`[data-ref="${CSS.escape(r.ref)}"][data-tcell]`) }
+      else if (act === 'row-rm' && r) { m.removeRow(r, Number(t.dataset.i)); render() }
       else if (act === 'tog' && r) { if (expanded.has(r.ref)) expanded.delete(r.ref); else expanded.add(r.ref); saveOpen(); render() }
       else if (act === 'expand-all' || act === 'collapse-all') {
         const all = m.live(m.allQuestions(project().ref)).flatMap((q) => [q, ...m.live(m.experiments(q.ref))])
@@ -1308,7 +1310,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       if (t.dataset?.logdate) { const x = rec(t.dataset.ref); if (x && t.value) m.editLog(x, t.dataset.logdate, { date: t.value }); ui.logDate = null; dirty = true; return }
       const r = rec(t.dataset?.ref)
       if (!r) return
-      if (t.dataset.dcell) { const [i, j] = t.dataset.dcell.split(',').map(Number); m.setDesignCell(r, i, j, t.value); dirty = true }
+      if (t.dataset.tcell) { const [i, j] = t.dataset.tcell.split(',').map(Number); m.setTableCell(r, i, j, t.value); dirty = true }
       else if (t.dataset.field) { m.update(r, { [t.dataset.field]: t.value }); dirty = true }
       else if (t.dataset.act === 'plan') { m.setPlan(r, t.value || null); dirty = true }
       else if (t.dataset.act === 'move') { m.reparent(r, t.value); dirty = true }

@@ -22,9 +22,7 @@ with everything under it. Archive rather than delete; leave archived ones alone 
     outcome?: supports|refutes|inconclusive, results? (what happened), log?: [{id, at: ISO time, text}] newest first,
     waitingOn? (what a waiting experiment waits for: a job, data, a reply), caveat? (what limits how far its results
     can be trusted, e.g. 'sample-based', 'θ not cutoff-causal'), where the work lives: repo?, branch?,
-    folder? (in the repo), output? (output directory), jobs? (job ids, e.g. 'slurm 812345, 812346'), order,
-    design? (the plan table: {vars: [{name, values: ['1e-4', …]}], measures: ['accuracy'], mode: grid|list,
-    rows: [[var values…, then measure values…]]}: one row per run, measures '' until filled; set the whole object)}
+    folder? (in the repo), output? (output directory), jobs? (job ids, e.g. 'slurm 812345, 812346'), order}
     link: Experiment partOf Question (either level). One that also answers other questions: Experiment serves
     Question for each (not a second copy). Leave done and deadlineRef alone: the page sets done from status and makes
     the Deadline for a due date the next time it opens. status waiting = in flight but blocked: say on what in
@@ -37,6 +35,9 @@ with everything under it. Archive rather than delete; leave archived ones alone 
     'dirty commit'), source? (the path),
     commit?, command?, and fileId, name, mime, size, sha256 for a file, or rows for a typed table}
     A typed table: add_result with table: CSV, TSV or Markdown text (≤ 200 rows × 30 cols; first row the header).
+    A plan table is a typed table with design: {vars: [{name, values: ['1e-4', …]}], measures: ['accuracy'],
+    mode: grid|list}: its header is the vars' names then the measures, one row per run, measures '' until filled.
+    An experiment can have several; fill them in as runs finish (change rows, keep the header).
     Mark that it answers a question with answers: ['RQ1'] (or the link Evidence supports Question), only if the
     person agrees it does. read_extension_file shows a stored figure back, to check it renders. Deleting a result
     record deletes its file; extension_files marks files no record uses (remove_extension_file).
@@ -63,14 +64,14 @@ export const BRIEF = {
       watch: ['outcome', 'results', 'caveat'],
       fields: {
         label: 'label', points: 'points', archived: 'archived', waitingOn: 'waiting on', caveat: 'caveat', hypothesis: 'hypothesis', dv: 'measures', iv: 'varies', controls: 'baselines', method: 'method', success: 'success if',
-        start: 'start', due: 'due', repo: 'repo', branch: 'branch', folder: 'folder', output: 'output', jobs: 'jobs', outcome: 'outcome', results: 'what happened', design: 'plan table',
+        start: 'start', due: 'due', repo: 'repo', branch: 'branch', folder: 'folder', output: 'output', jobs: 'jobs', outcome: 'outcome', results: 'what happened',
       },
     },
   ],
   results: {
     watch: ['sha256', 'fileId', 'rows', 'caveat', 'kind'],
     type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table', 'data', 'doc'], rows: 'rows', file: 'fileId', answers: 'supports',
-    label: 'label', name: 'name', mime: 'mime', size: 'size', sha256: 'sha256', source: 'source', commit: 'commit', command: 'command', caveat: 'caveat',
+    label: 'label', name: 'name', mime: 'mime', size: 'size', sha256: 'sha256', source: 'source', commit: 'commit', command: 'command', caveat: 'caveat', extra: ['design'],
   },
   // only these fields are kept (an agent's misspelt field is refused): each level's own, the results', and these
   strict: true,

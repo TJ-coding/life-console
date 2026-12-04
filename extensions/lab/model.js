@@ -219,6 +219,17 @@ export function makeModel(lc) {
      * up: an experiment's done flag and its Deadline, an evidence record's kind. Writes only what differs.
      */
     reconcile() {
+      // a plan table kept on the experiment (0.1.14–0.1.19) becomes a table result of its own
+      for (const x of d.list(T.experiment)) {
+        const dz = x.design
+        if (!dz?.vars) continue
+        const rows = [designHeader(dz), ...(dz.rows ?? [])]
+        const had = dz.resultRef ? d.get(dz.resultRef) : null
+        const design = { vars: dz.vars, measures: dz.measures ?? [], mode: dz.mode === 'list' ? 'list' : 'grid' }
+        if (had) d.update(had.ref, { rows, design })
+        else { const t = `${x.label || x.title}: ${design.measures.join(', ') || 'runs'}`.slice(0, 200); const ev = d.create(T.evidence, { title: t, kind: 'table', rows, design, name: '', mime: '', size: 0, fileId: '', label: slug(t) }); d.relate(ev.ref, 'partOf', x.ref) }
+        d.update(x.ref, { design: null })
+      }
       for (const x of d.list(T.experiment)) {
         const done = x.status === 'done'
         if (x.done !== done) d.update(x.ref, { done })
@@ -231,50 +242,54 @@ export function makeModel(lc) {
       }
     },
 
-    /** Make or remake an experiment's plan table; Varies and Measures are filled from it when empty. */
-    setDesign(x, { vars, measures, mode }) {
-      const old = x.design?.vars ? x.design : null
-      const dz = { vars, measures, mode: mode === 'list' ? 'list' : 'grid', ...(old?.resultRef ? { resultRef: old.resultRef } : {}) }
-      dz.rows = designRows(dz, old)
-      const patch = { design: dz }
+    /**
+     * A plan table: a table result made while planning, from what varies and what is measured (one row per run,
+     * measures empty until filled). An experiment can have any number; each is a result like any other (a caption,
+     * LaTeX, "answers RQ1"). Varies and Measures are filled from the first one when empty.
+     */
+    addPlanTable(x, { title = '', vars, measures, mode }) {
+      const dz = { vars, measures, mode: mode === 'list' ? 'list' : 'grid' }
+      const t = String(title).trim() || `${x.label || x.title}: ${measures.length ? measures.join(', ') : 'runs'}`.slice(0, 200)
+      const ev = d.create(T.evidence, { title: t, kind: 'table', rows: [designHeader(dz), ...designRows(dz)], design: dz, name: '', mime: '', size: 0, fileId: '', label: slug(t) })
+      d.relate(ev.ref, 'partOf', x.ref)
+      const patch = {}
       if (!String(x.iv ?? '').trim() && vars.length) patch.iv = vars.map((v) => `${v.name}${v.values.length ? ` (${v.values.length})` : ''}`).join(', ')
       if (!String(x.dv ?? '').trim() && measures.length) patch.dv = measures.join(', ')
-      return d.update(x.ref, patch)
+      if (Object.keys(patch).length) d.update(x.ref, patch)
+      return d.get(ev.ref)
     },
-    setDesignCell(x, i, j, v) {
-      const dz = x.design
-      if (!dz?.rows?.[i] || j < 0 || j >= dz.vars.length + dz.measures.length) return x
-      const rows = dz.rows.map((r) => [...r])
-      rows[i][j] = String(v ?? '').trim().slice(0, TABLE_MAX.cell)
-      return d.update(x.ref, { design: { ...dz, rows } })
+    /** Change a plan table's variables or measures: runs still in the plan keep what was filled in. */
+    replan(ev, { vars, measures, mode }) {
+      const old = designOf(ev)
+      const dz = { vars, measures, mode: mode === 'list' ? 'list' : 'grid' }
+      return d.update(ev.ref, { design: dz, rows: [designHeader(dz), ...designRows(dz, old)] })
+    },
+    /* a typed table's cells, edited in place: i counts runs (rows after the header), j columns */
+    setTableCell(ev, i, j, v) {
+      const rows = (ev.rows ?? []).map((r) => [...r])
+      if (!rows[i + 1] || j < 0 || j >= rows[0].length) return ev
+      rows[i + 1][j] = String(v ?? '').trim().slice(0, TABLE_MAX.cell)
+      return d.update(ev.ref, { rows })
     },
     /** Cells pasted from a spreadsheet, from cell (i, j) right and down; rows past the end are left out. */
-    pasteDesign(x, i, j, grid) {
-      const dz = x.design
-      if (!dz) return x
-      const w = dz.vars.length + dz.measures.length
-      const rows = dz.rows.map((r) => [...r])
-      grid.forEach((line, a) => line.forEach((v, b) => { if (rows[i + a] && j + b < w) rows[i + a][j + b] = String(v ?? '').trim().slice(0, TABLE_MAX.cell) }))
-      return d.update(x.ref, { design: { ...dz, rows } })
+    pasteTable(ev, i, j, grid) {
+      const rows = (ev.rows ?? []).map((r) => [...r])
+      const w = rows[0]?.length ?? 0
+      grid.forEach((line, a) => line.forEach((v, b) => { if (rows[i + 1 + a] && j + b < w) rows[i + 1 + a][j + b] = String(v ?? '').trim().slice(0, TABLE_MAX.cell) }))
+      return d.update(ev.ref, { rows })
     },
-    addRun(x) {
-      const dz = x.design
-      if (!dz || dz.rows.length >= TABLE_MAX.rows) return x
-      const last = dz.rows.at(-1)
-      return d.update(x.ref, { design: { ...dz, rows: [...dz.rows, [...dz.vars.map((_, i) => last?.[i] ?? ''), ...dz.measures.map(() => '')]] } })
+    /** A new row: a plan table's copies the last run's settings, measures empty. */
+    addRow(ev) {
+      const rows = ev.rows ?? []
+      if (!rows.length || rows.length > TABLE_MAX.rows) return ev
+      const nv = ev.design?.vars?.length ?? 0
+      const last = rows.length > 1 ? rows.at(-1) : null
+      return d.update(ev.ref, { rows: [...rows, rows[0].map((_, j) => (j < nv ? last?.[j] ?? '' : ''))] })
     },
-    removeRun(x, i) { const dz = x.design; return dz ? d.update(x.ref, { design: { ...dz, rows: dz.rows.filter((_, k) => k !== i) } }) : x },
-    clearDesign(x) { return d.update(x.ref, { design: null }) },
-    /** Save (or update) the plan table as the experiment's result table. */
-    designToResult(x, title) {
-      const dz = x.design
-      if (!dz) return null
-      const rows = [designHeader(dz), ...dz.rows]
-      const had = dz.resultRef ? d.get(dz.resultRef) : null
-      if (had) { m.updateTable(had, { rows }); return had }
-      const ev = m.addTable(x, { title: title || `${x.label || x.title}: results`, rows })
-      d.update(x.ref, { design: { ...dz, resultRef: ev.ref } })
-      return ev
+    removeRow(ev, i) { return d.update(ev.ref, { rows: (ev.rows ?? []).filter((_, k) => k !== i + 1) }) },
+    /** Runs filled and planned across an experiment's plan tables. */
+    runs(x) {
+      return m.evidence(x.ref).map(designOf).filter(Boolean).reduce((a, dz) => ({ done: a.done + runsDone(dz), total: a.total + dz.rows.length }), { done: 0, total: 0 })
     },
 
     /** Upload a file as evidence for an experiment. */
@@ -327,11 +342,11 @@ export function makeModel(lc) {
 export const TABLE_MAX = { rows: 200, cols: 30, cell: 200 }
 
 /*
- * An experiment's plan table (its `design`), made while planning: what varies (each variable and its values), what
- * is measured (empty columns), and one row per run. Runs are every combination, or listed by hand; either way the
- * rows can be edited. Filled in as results come, then saved as the experiment's result table.
- *   design: { vars: [{ name, values: ['1e-4', …] }], measures: ['accuracy', …], mode: 'grid' | 'list',
- *             rows: [[var values…, measure values…]], resultRef? }
+ * A plan table: a table result (lab.Evidence, kind table) made while planning, with a `design`: what varies (each
+ * variable and its values) and what is measured (empty columns), one row per run in its rows. Runs are every
+ * combination, or listed by hand; either way the rows can be edited, and they fill in as results come.
+ *   design: { vars: [{ name, values: ['1e-4', …] }], measures: ['accuracy', …], mode: 'grid' | 'list' }
+ *   rows:   [[var names…, measure names…], [var values…, measure values…], …]
  */
 const NUM = '-?\\d+(?:\\.\\d+)?(?:e[-+]?\\d+)?'
 const RANGE = new RegExp(`^(${NUM})\\s*(?:–|—|\\.\\.|\\bto\\b|-)\\s*(${NUM})(?:\\s*(?:step|by)\\s*(${NUM}))?$`, 'i')
@@ -380,6 +395,8 @@ export function designRows({ vars, measures, mode }, old = null) {
 /** Runs with every measure filled in. */
 export const runsDone = (dz) => (dz?.rows ?? []).filter((r) => dz.measures.length && dz.measures.every((_, j) => String(r[dz.vars.length + j] ?? '').trim())).length
 export const designHeader = (dz) => [...dz.vars.map((v) => v.name), ...dz.measures]
+/** A plan table result's design with its runs ({vars, measures, mode, rows}), or null for any other result. */
+export const designOf = (ev) => (ev?.design?.vars && Array.isArray(ev.rows) ? { ...ev.design, measures: ev.design.measures ?? [], rows: ev.rows.slice(1) } : null)
 /** Trimmed, rectangular, within TABLE_MAX; empty trailing rows dropped. */
 export function cleanRows(rows) {
   const r = (Array.isArray(rows) ? rows : []).slice(0, TABLE_MAX.rows).map((row) => (Array.isArray(row) ? row : []).slice(0, TABLE_MAX.cols).map((c) => String(c ?? '').trim().slice(0, TABLE_MAX.cell)))
