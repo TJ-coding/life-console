@@ -133,6 +133,7 @@ export const STYLES = `
 .lab .cnode .meta .lc-icon { font-size: 13px; vertical-align: -2px; }
 .lab .cnode.aim { border-color: var(--accent); cursor: pointer; }
 .lab .cnode.aim .aim-t { font-weight: 600; font-size: 14px; line-height: 1.35; }
+.lab .cnode.aim .aim-full { font-size: 12.5px; line-height: 1.4; color: var(--muted); }
 .lab .chip-aim { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .lab .cnode.q { border-left: 3px solid var(--border); }
 .lab .cnode.q .no { color: var(--accent); font-size: 12px; }
@@ -495,9 +496,10 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const no = numbers(p)
     const g = projPct(p)
     const ans = progress(p)
-    const aim = `<div class="cnode aim" data-row="0" data-x="C" data-w="340" data-id="${esc(p.ref)}" data-sel="${esc(p.ref)}">
-      <div class="r tiny upper"><span class="lc-chip chip-aim">Aim</span><span class="spacer"></span><span class="mono lc-muted">RP-${pad(projects().findIndex((x) => x.id === p.id) + 1)}</span></div>
-      <div class="aim-t">${esc(p.aim || p.title)}</div>
+    const aim = `<div class="cnode aim" data-row="0" data-x="C" data-w="280" data-id="${esc(p.ref)}" data-sel="${esc(p.ref)}">
+      <div class="r tiny upper">${p.aim ? tog(p) : ''}<span class="lc-chip chip-aim">Project</span><span class="spacer"></span><span class="mono lc-muted">RP-${pad(projects().findIndex((x) => x.id === p.id) + 1)}</span></div>
+      <div class="aim-t">${esc(p.title)}</div>
+      ${p.aim && isExp(p.ref) ? `<div class="tiny aim-full"><b class="mono">AIM</b> ${esc(p.aim)}</div>` : ''}
       <div class="r tiny mono"><span class="lc-muted">AGGREGATE · ${ans.answered}/${ans.total} ANSWERED</span><span class="spacer"></span><span class="${pctCls(g)}">${g}%</span></div>
       <div class="bar"><i style="width:${g}%"></i></div>
     </div>`
@@ -602,11 +604,11 @@ export function mountPage(el, lc, { query = {} } = {}) {
       x += gw + MAPGAP.group
     }
     const W = Math.max(cw, x - MAPGAP.group)
-    const labels = [['Aim', 0], ['Research questions · RQ', 1], ...(anySub ? [['Sub-questions', 2]] : []), ['Experiments · EX', 3]]
+    const labels = [['Project', 0], ['Research questions · RQ', 1], ...(anySub ? [['Sub-questions', 2]] : []), ['Experiments · EX', 3]]
     return `<div class="cmap" style="width:${W}px" data-w="${W}">
       ${labels.map(([t, r]) => `<span class="lvl tiny upper lc-muted" data-lvl="${r}">${t}</span>`).join('')}
       <svg class="wires" aria-hidden="true"></svg>
-      ${aim.replace('data-x="C" data-w="340"', `data-l="${W / 2 - Math.min(340, W) / 2}" data-w="${Math.min(340, W)}"`)}
+      ${aim.replace('data-x="C" data-w="280"', `data-l="${W / 2 - Math.min(280, W) / 2}" data-w="${Math.min(280, W)}"`)}
       ${nodes.join('')}
     </div>
     ${ui.addingQ ? `<input class="ghost addx-in" style="max-width:420px;margin-top:10px" data-add="question" data-ref="${esc(p.ref)}" placeholder="Research question… (Enter)" aria-label="New research question">` : ''}`
