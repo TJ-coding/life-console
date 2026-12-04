@@ -41,6 +41,11 @@ with everything under it. Archive rather than delete; leave archived ones alone 
     Mark that it answers a question with answers: ['RQ1'] (or the link Evidence supports Question), only if the
     person agrees it does. read_extension_file shows a stored figure back, to check it renders. Deleting a result
     record deletes its file; extension_files marks files no record uses (remove_extension_file).
+- lab.Material: what a project's experiments share, numbered M1, M2… per project: {title, kind: dataset|config|model|
+    code|other, version?, source? (a path or URL), details? (metadata, one 'key: value' per line: a dataset's size,
+    split, licence, preprocessing; an Optuna study's sampler, n_trials, search space, direction), fileId, name, mime,
+    size, sha256 for an attached file (a config, datasheet or schema), order}. link: Material partOf Project; an
+    experiment that uses it: Experiment lab.uses Material (one material, many experiments; never copy it per experiment).
 Log what you did as you go: {op:'append', ref:'EX1.2', field:'log', text:'…'}; add at: 'YYYY-MM-DD' (or an ISO time)
 for work done earlier. A wrong entry: {op:'edit_entry', ref:'EX1.2', field:'log', id:'<its [id] in the brief>',
 at:'YYYY-MM-DD', text?:'…'} or delete_entry. Set status as work moves (planned → running → waiting/analysing → done). When an experiment
@@ -68,6 +73,7 @@ export const BRIEF = {
       },
     },
   ],
+  sides: [{ type: 'lab.Material', prefix: 'M', title: 'materials', tag: 'kind', fields: { kind: 'kind', version: 'version', source: 'where', details: 'metadata' }, extra: ['fileId', 'name', 'mime', 'size', 'sha256'] }],
   results: {
     watch: ['sha256', 'fileId', 'rows', 'caveat', 'kind'],
     type: 'lab.Evidence', caption: 'title', kind: 'kind', number: ['figure', 'table', 'data', 'doc'], rows: 'rows', file: 'fileId', answers: 'supports',

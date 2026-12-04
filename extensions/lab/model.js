@@ -14,12 +14,17 @@
 // so Today, Deadlines and reminders know it with no extension code; its next steps are todos.
 import { kindOf, slug } from './latex.js'
 
-export const T = { project: 'lab.Project', question: 'lab.Question', experiment: 'lab.Experiment', evidence: 'lab.Evidence' }
+export const T = { project: 'lab.Project', question: 'lab.Question', experiment: 'lab.Experiment', evidence: 'lab.Evidence', material: 'lab.Material' }
+/** An experiment uses a material (a dataset, a configuration, a model…); one material serves many experiments. */
+export const L = { uses: 'lab.uses' }
+export const LINKS = [{ id: L.uses, kindOf: 'relatedTo', desc: 'An experiment uses a material: a dataset, a configuration, a model or code' }]
+export const M_KIND = { dataset: 'Dataset', config: 'Configuration', model: 'Model', code: 'Code', other: 'Other' }
 export const TYPES = [
   { type: T.project, label: 'Research project', traits: ['titled', 'dated'], sameAs: 'schema:ResearchProject' },
   { type: T.question, label: 'Research question', kindOf: 'core.Goal', traits: ['titled', 'partOf'] },
   { type: T.experiment, label: 'Experiment', kindOf: 'common.Experiment', traits: ['titled', 'dated', 'status', 'partOf'] },
   { type: T.evidence, label: 'Evidence', kindOf: 'core.Note', traits: ['titled', 'about'], sameAs: 'schema:Dataset' },
+  { type: T.material, label: 'Material', kindOf: 'core.Note', traits: ['titled', 'partOf'] },
 ]
 export const STAGES = { idea: 'Idea', active: 'Active', paused: 'Paused', done: 'Done' }
 export const Q_STATUS = { open: 'Open', testing: 'Being tested', answered: 'Answered', dropped: 'Dropped' }
@@ -323,8 +328,39 @@ export function makeModel(lc) {
     },
 
     /** Delete with everything under it: experiments' evidence files and deadlines go too; todos stay on the planner. */
+    /*
+     * Materials: what a project's experiments share (datasets with their metadata, configurations such as an Optuna
+     * study or hyperparameters, models, code). Each is the project's (M1, M2…), with an optional file, and experiments
+     * say which they use.
+     */
+    materials: (projectRef) => childrenOf(T.material, projectRef),
+    addMaterial(projectRef, { title, kind = 'dataset' }) {
+      const r = d.create(T.material, { title: String(title).trim().slice(0, 200) || 'Untitled material', kind: M_KIND[kind] ? kind : 'other', order: nextOrder(childrenOf(T.material, projectRef)) })
+      d.relate(r.ref, 'partOf', projectRef)
+      return r
+    },
+    /** The materials an experiment uses, and the experiments that use a material. */
+    usesOf: (x) => d.links(x.ref).filter((l) => l.s === x.ref && l.p === L.uses).map((l) => l.o),
+    usedBy: (mat) => d.list(T.experiment, { linkedTo: mat.ref }).filter((x) => d.links(x.ref).some((l) => l.s === x.ref && l.p === L.uses && l.o === mat.ref)).sort(byOrder),
+    toggleUses(x, matRef) {
+      if (!matRef) return
+      if (m.usesOf(x).includes(matRef)) d.unrelate(x.ref, L.uses, matRef)
+      else d.relate(x.ref, L.uses, matRef)
+    },
+    /** Attach (or replace) a material's file: a config, a datasheet, a schema. */
+    async attachFile(mat, file) {
+      const meta = await lc.files.upload(file)
+      if (mat.fileId && mat.fileId !== meta.id) await lc.files.remove(mat.fileId).catch(() => {})
+      return d.update(mat.ref, { fileId: meta.id, name: meta.name, mime: meta.type, size: meta.size, ...(meta.sha256 ? { sha256: meta.sha256 } : {}) })
+    },
+    async detachFile(mat) {
+      if (mat.fileId) await lc.files.remove(mat.fileId).catch(() => {})
+      return d.update(mat.ref, { fileId: '', name: '', mime: '', size: 0, sha256: '' })
+    },
+
     async remove(r) {
-      if (r.type === T.project) for (const q of m.questions(r.ref)) await m.remove(q)
+      if (r.type === T.project) { for (const q of m.questions(r.ref)) await m.remove(q); for (const mt of m.materials(r.ref)) await m.remove(mt) }
+      if (r.type === T.material && r.fileId) await lc.files.remove(r.fileId).catch(() => {})
       if (r.type === T.question) {
         for (const sub of m.subQuestions(r.ref)) await m.remove(sub)
         for (const x of m.experiments(r.ref)) await m.remove(x)
@@ -340,6 +376,8 @@ export function makeModel(lc) {
 }
 
 export const TABLE_MAX = { rows: 200, cols: 30, cell: 200 }
+/** A material's metadata, written one "key: value" per line, as pairs (a line without a colon is a note: ['', line]). */
+export const metaPairs = (text) => String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 100).map((l) => { const i = l.indexOf(':'); return i > 0 && i < 60 ? [l.slice(0, i).trim(), l.slice(i + 1).trim()] : ['', l] })
 
 /*
  * A plan table: a table result (lab.Evidence, kind table) made while planning, with a `design`: what varies (each

@@ -8,6 +8,7 @@
 //   Selected experiment: what's the plan so far, what happened, what backs it?
 //   Overview: what's due next, and where does each project stand?
 import { parseVars, parseMeasures, gridSize, runsDone, designOf, TABLE_MAX } from './model.js'
+import { M_KIND, metaPairs } from './model.js'
 import { makeModel, cleanRows, Q_STATUS, X_STATUS, STAGES, isOpen, isActive, daysTo, todayISO, questionGlance, T } from './model.js'
 import { figureTex, tableTex, parseCsv, bytes } from './latex.js'
 
@@ -187,6 +188,24 @@ export const STYLES = `
 .lab .td-add { padding: 0 !important; border-bottom: 0; }
 .lab .add-row { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 0; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; font-family: inherit; }
 .lab .add-row:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+/* materials */
+.lab .mats { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+.lab .mats .th3 { padding: 6px 0; }
+.lab .mat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.lab .mat { background: var(--surface); border: 1px solid var(--border); border-radius: 2px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; cursor: pointer; }
+.lab .mat:hover { border-color: var(--muted); }
+.lab .mat.sel { border-color: var(--info); box-shadow: 0 0 0 2px var(--info); background: color-mix(in srgb, var(--info) 14%, var(--surface)); }
+.lab .mat .r { display: flex; align-items: center; gap: 8px; }
+.lab .mat .no { color: var(--accent); }
+.lab .mat-t { font-weight: 600; font-size: 14px; line-height: 1.35; overflow-wrap: break-word; }
+.lab .mat-src { overflow-wrap: anywhere; }
+.lab .mat-add { display: flex; flex-direction: column; gap: 8px; border: 1px dashed var(--accent); padding: 10px; max-width: 640px; }
+.lab .mat-pre { margin: 0; max-height: 320px; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); padding: 8px; font: 12px/1.45 var(--mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.lab .tbl.kv th { width: 38%; font-family: var(--mono, monospace); color: var(--muted); border-bottom: 1px solid var(--border); position: static; font-weight: 500; }
+.lab .tbl.kv td { overflow-wrap: anywhere; }
+.lab textarea.meta-in { font-size: 12.5px; }
+.lab .uses-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-family: inherit; padding: 1px 6px; }
+.lab .uses-chip .addx { padding: 0; font-size: 12px; color: var(--text); }
 /* the lab book */
 .lab .book { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; max-width: 920px; }
 .lab .book .compose { border: 1px solid var(--border); border-left: 3px solid var(--accent); padding: 10px; display: flex; flex-direction: column; gap: 8px; background: var(--surface); }
@@ -396,8 +415,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const toTsv = (rows) => rows.map((r) => r.join('\t')).join('\n')
   const root = el.getRootNode()
   // Map or table (as Strategy's Table toggle), from the URL so it lasts across projects and reloads: v=table, t=split
-  const view = query.v === 'table' ? (query.t === 'split' ? 'split' : 'cascade') : query.v === 'book' ? 'book' : 'map'
-  const vq = (v) => (v === 'map' ? {} : v === 'book' ? { v: 'book' } : { v: 'table', t: v === 'split' ? 'split' : '' })
+  const view = query.v === 'table' ? (query.t === 'split' ? 'split' : 'cascade') : query.v === 'book' ? 'book' : query.v === 'materials' ? 'materials' : 'map'
+  const vq = (v) => (v === 'map' ? {} : v === 'book' || v === 'materials' ? { v } : { v: 'table', t: v === 'split' ? 'split' : '' })
   const viewQ = () => vq(view)
   const ui = { sel: null, reveal: new Set(), draft: null, showEv: false, cw: 0, bookX: '', bookF: '', bookDate: '', more: false, newProject: false, addingX: null, addingSub: null, menu: null }
   // the items whose details are open (see EXPANDED)
@@ -409,7 +428,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const rec = (ref) => (ref ? lc.data.get(ref) : null)
   const projects = () => m.projects()
   const project = () => byId(T.project, query.p) ?? (projects().length === 1 && !query.all ? projects()[0] : null)
-  if (query.s) { const r = lc.data.list(T.experiment).concat(lc.data.list(T.question)).find((x) => x.id === query.s); if (r) ui.sel = r.ref }
+  if (query.s) { const r = [T.experiment, T.question, T.material].flatMap((k) => lc.data.list(k)).find((x) => x.id === query.s); if (r) ui.sel = r.ref }
 
   /**
    * RQ and EX numbers, as Strategy numbers PSGs and SIGs (display only: order within the parent), the same as the
@@ -424,6 +443,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       m.subQuestions(q.ref).forEach((sq, k) => { n.set(sq.ref, `RQ${i + 1}${letter(k)}`); exps(sq, `${i + 1}${letter(k)}`) })
       exps(q, `${i + 1}`)
     })
+    m.materials(p.ref).forEach((mt, i) => n.set(mt.ref, `M${i + 1}`))
     return n
   }
 
@@ -557,7 +577,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
         <div class="r tiny meta"><span class="st st-${esc(xx.status)}">${esc((X_STATUS[xx.status] ?? '').toLowerCase())}${xx.status === 'waiting' && xx.waitingOn ? ` · ${esc(xx.waitingOn)}` : ''}</span>${outcome(xx)}
           ${d ? `<span class="mono ${d.cls}">${icon('alarm', 'sm')}${esc(d.text)}</span>` : ''}${xx.caveat && !(isExp(xx.ref)) ? `<span class="lc-warn" title="Caveat: ${esc(xx.caveat)}">⚠</span>` : ''}<span class="spacer"></span>
           ${rn.total ? `<span class="mono lc-muted" title="Plan tables: runs with every measure filled">${icon('table', 'sm')}${rn.done}/${rn.total}</span>` : ''}
-          <span class="pill ${pillCls(xx)}" title="${esc(X_STATUS[xx.status] ?? '')}">${xPct(xx)}% ${X_GLYPH[xx.status] ?? ''}</span>${m.alsoFor(xx).length && (isExp(xx.ref)) ? `<span class="mono lc-muted" title="Also answers">+${m.alsoFor(xx).map((r) => esc(no.get(r) ?? '')).join(',')}</span>` : ''}</div>
+          <span class="pill ${pillCls(xx)}" title="${esc(X_STATUS[xx.status] ?? '')}">${xPct(xx)}% ${X_GLYPH[xx.status] ?? ''}</span>${m.usesOf(xx).length && isExp(xx.ref) ? `<span class="mono lc-muted" title="Uses: ${esc(m.usesOf(xx).map((u) => rec(u)?.title ?? '').join(', '))}">uses ${m.usesOf(xx).map((u) => esc(no.get(u) ?? '')).join(',')}</span>` : ''}${m.alsoFor(xx).length && (isExp(xx.ref)) ? `<span class="mono lc-muted" title="Also answers">+${m.alsoFor(xx).map((r) => esc(no.get(r) ?? '')).join(',')}</span>` : ''}</div>
         ${xx.caveat ? (isExp(xx.ref) ? `<div class="tiny lc-warn">⚠ ${esc(xx.caveat)}</div>` : '') : ''}
       </div>`
     }
@@ -788,6 +808,15 @@ export function mountPage(el, lc, { query = {} } = {}) {
         ${rows.slice(1).map((r, i) => `<tr><td class="mono tiny lc-muted">${i + 1}</td>${r.map((v, j) => cell(v, i, j)).join('')}<td><button class="addx" data-act="row-rm" data-ref="${esc(e.ref)}" data-i="${i}" title="Remove this row">×</button></td></tr>`).join('')}
       </table></div>`
   }
+  /** An experiment's materials: the datasets, configurations, models and code it uses, shared with other experiments. */
+  function usesSec(x, p, no) {
+    const uses = m.usesOf(x).map(rec).filter(Boolean)
+    const rest = m.materials(p.ref).filter((mt) => !uses.some((u) => u.ref === mt.ref))
+    return `<div class="sec"><div class="h">Uses <span class="spacer"></span><span style="text-transform:none;letter-spacing:0">datasets, configs, models, code</span></div>
+      ${uses.length ? `<div class="chips">${uses.map((mt) => `<span class="lc-chip uses-chip"><button class="addx" data-sel="${esc(mt.ref)}" title="${esc(mt.title)}${mt.version ? ` · ${esc(mt.version)}` : ''}"><span class="mono">${esc(no.get(mt.ref) ?? '')}</span> ${esc(clip(mt.title, 40))}</button><button class="addx" data-act="uses" data-ref="${esc(x.ref)}" data-m="${esc(mt.ref)}" title="It doesn't use this">×</button></span>`).join('')}</div>` : ''}
+      <div class="chips">${rest.length ? `<select class="tiny" data-act="uses-add" data-ref="${esc(x.ref)}" aria-label="Uses"><option value="">+ Uses…</option>${rest.map((mt) => `<option value="${esc(mt.ref)}">${esc(no.get(mt.ref) ?? '')} ${esc(clip(mt.title, 50))} (${esc(M_KIND[kindOfM(mt)].toLowerCase())})</option>`).join('')}</select>` : ''}<button class="chip-add" data-act="new-mat-for" data-ref="${esc(x.ref)}" title="A new dataset, configuration, model or code, used by this experiment">+ New material</button></div>
+    </div>`
+  }
   function sideView(p) {
     const r = rec(ui.sel)
     if (!r) return ''
@@ -837,6 +866,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
         <div class="sec"><div class="chips">${archBtn(r)}<span class="spacer"></span><button class="lc-btn sm danger" data-act="delete" data-ref="${esc(r.ref)}">Delete question</button></div></div>
       </div></section>`
     }
+    if (r.type === T.material) return `<section class="lc-panel side">${head(M_KIND[kindOfM(r)])}${materialPanel(r, no)}</section>`
     if (r.type !== T.experiment) return ''
     const x = r
     const q = rec(m.parentRef(x))
@@ -872,6 +902,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
         <input class="ghost" data-add="log" data-ref="${esc(x.ref)}" placeholder="What did you do? (Enter)" aria-label="Log entry">
         ${log.length ? `<ul class="log">${log.slice(0, ui.reveal.has(`${x.id}:alllog`) ? 300 : 3).map((e) => `<li>${ui.logDate === `${x.id}:${e.id}` ? `<input type="date" class="ghost mono tiny" data-logdate="${esc(e.id)}" data-ref="${esc(x.ref)}" value="${esc(localDay(e.at))}" max="${todayISO()}" aria-label="Date of this entry">` : `<button class="addx mono tiny lc-muted logday" data-act="logdate" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="${esc(localDay(e.at))}: click to change the date">${esc(localDay(e.at).slice(5).replace('-', '/'))}</button>`}<span style="flex:1">${esc(e.text)}</span><button class="addx" data-act="unlog" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="Remove">×</button></li>`).join('')}</ul>${log.length > 3 && !ui.reveal.has(`${x.id}:alllog`) ? `<button class="addx" data-reveal="alllog" data-ref="${esc(x.ref)}">Show all ${log.length}</button>` : ''}` : ''}
       </div>
+      ${usesSec(x, p, no)}
       <div class="sec"><div class="h">Answers <span class="spacer"></span><span style="text-transform:none;letter-spacing:0">one experiment, several questions</span></div>
         <div class="chips">
           ${q ? `<span class="lc-chip mono" title="Where it sits">${esc(no.get(q.ref))}</span>` : ''}
@@ -974,6 +1005,71 @@ export function mountPage(el, lc, { query = {} } = {}) {
       </section>`).join('') || '<div class="lc-muted" style="padding:12px">No entries yet. Write the first one above.</div>'}
     </div>`
   }
+  /*
+   * Materials: what the experiments share. Cards by kind (a number, the name, its version and where it lives, which
+   * experiments use it); everything else in its panel.
+   */
+  const M_ICON = { dataset: 'database', config: 'tune', model: 'neurology', code: 'code', other: 'category' }
+  const kindOfM = (mt) => (M_KIND[mt.kind] ? mt.kind : 'other')
+  function materialsView(p) {
+    const no = numbers(p)
+    const mats = m.materials(p.ref)
+    const add = ui.newMat ? `<div class="mat-add"><div class="seg" role="group" aria-label="Kind">${Object.entries(M_KIND).map(([k, v]) => `<button class="${ui.newMat === k ? 'on' : ''}" data-act="mat-kind" data-v="${k}">${esc(v)}</button>`).join('')}</div>
+      <input class="ghost addx-in" data-add="material" data-ref="${esc(p.ref)}" placeholder="${ui.newMat === 'config' ? 'e.g. Optuna study: lr and layer sweep' : ui.newMat === 'dataset' ? 'e.g. Wikidata5M (entity split)' : 'Name'}… (Enter · Esc)" aria-label="New material">
+      ${ui.matFor ? `<div class="tiny lc-muted">It will be marked as used by ${esc(numbers(p).get(ui.matFor) ?? '')}.</div>` : ''}</div>` : ''
+    if (!mats.length && !ui.newMat) {
+      return `<div class="start"><div style="font-size:16px;font-weight:600">What do your experiments share?</div>
+        <div class="lc-muted">Datasets and their metadata, configurations (an Optuna study, hyperparameters), models, code. Add one, then say which experiments use it.</div>
+        <div class="chips" style="justify-content:center">${Object.entries(M_KIND).map(([k, v]) => `<button class="chip-add" data-act="new-mat" data-v="${k}">+ ${esc(v)}</button>`).join('')}</div></div>`
+    }
+    const card = (mt) => {
+      const by = m.usedBy(mt)
+      return `<div class="mat${ui.sel === mt.ref ? ' sel' : ''}" data-sel="${esc(mt.ref)}" tabindex="0">
+        <div class="r"><span class="mono no">${esc(no.get(mt.ref) ?? '')}</span><span class="lc-chip">${esc(M_KIND[kindOfM(mt)])}</span>${mt.version ? `<span class="mono tiny lc-muted">${esc(mt.version)}</span>` : ''}<span class="spacer"></span>${mt.fileId ? `<span class="tiny lc-muted" title="${esc(mt.name)}">${icon('attach_file', 'sm')}</span>` : ''}</div>
+        <div class="mat-t">${esc(mt.title)}</div>
+        ${mt.source ? `<div class="mono tiny lc-muted mat-src">${esc(mt.source)}</div>` : ''}
+        <div class="tiny lc-muted">${by.length ? `used by ${by.map((x) => `<span class="mono">${esc(no.get(x.ref) ?? '')}</span>`).join(', ')}` : 'not used yet'}</div>
+      </div>`
+    }
+    const kinds = Object.keys(M_KIND).filter((k) => mats.some((mt) => kindOfM(mt) === k))
+    return `<div class="mats">${add}
+      ${kinds.map((k) => `<section><div class="th3">${icon(M_ICON[k], 'sm')} ${esc(M_KIND[k])}s <span class="mono lc-muted">${mats.filter((mt) => kindOfM(mt) === k).length}</span></div>
+        <div class="mat-grid">${mats.filter((mt) => kindOfM(mt) === k).map(card).join('')}</div></section>`).join('')}
+    </div>`
+  }
+  /** A small text file's contents (a YAML or JSON config, a datasheet), read once. */
+  const texts = new Map()
+  const isText = (f) => f.fileId && (f.size ?? 0) <= 65536 && (/^text\/|json|yaml|toml|xml/.test(f.mime ?? '') || /\.(ya?ml|json|toml|cfg|ini|txt|md|csv|tsv|py|sh)$/i.test(f.name ?? ''))
+  async function loadText(fileId) {
+    if (texts.has(fileId)) return
+    texts.set(fileId, null)
+    try { texts.set(fileId, (await (await lc.files.blob(fileId)).text()).slice(0, 20000)) } catch { texts.delete(fileId); return }
+    if (!busy()) render(); else dirty = true
+  }
+  function materialPanel(r, no) {
+    const by = m.usedBy(r)
+    const xs = m.projectExperiments(m.parentRef(r)).map(({ x }) => x).filter((x) => !m.shelved(x) && !by.some((b) => b.ref === x.ref))
+    const pairs = metaPairs(r.details)
+    if (r.fileId && isText(r) && !texts.has(r.fileId)) setTimeout(() => loadText(r.fileId), 0)
+    return `<div class="body">
+      <textarea class="ghost title-in one" rows="1" data-field="title" data-ref="${esc(r.ref)}" aria-label="Name">${esc(r.title)}</textarea>
+      <div class="seg" role="group" aria-label="Kind">${Object.entries(M_KIND).map(([k, v]) => `<button class="${kindOfM(r) === k ? 'on' : ''}" data-act="set" data-k="kind" data-v="${k}" data-ref="${esc(r.ref)}">${esc(v)}</button>`).join('')}</div>
+      <div class="f"><label>Version</label><textarea class="ghost one" rows="1" data-field="version" data-ref="${esc(r.ref)}" placeholder="e.g. v2.1, 2026-11 snapshot, commit a1b2c3d">${esc(r.version ?? '')}</textarea></div>
+      <div class="f"><label>Where it lives</label><textarea class="ghost one mono" rows="1" data-field="source" data-ref="${esc(r.ref)}" placeholder="A path or URL, e.g. $DATA_DIR/wikidata5m or configs/optuna.yaml">${esc(r.source ?? '')}</textarea></div>
+      <div class="f"><label>Metadata <span style="text-transform:none;letter-spacing:0">one per line · key: value</span></label><textarea class="ghost mono meta-in" rows="4" data-field="details" data-ref="${esc(r.ref)}" placeholder="${r.kind === 'config' ? 'sampler: TPE&#10;n_trials: 100&#10;lr: loguniform(1e-5, 1e-2)&#10;direction: maximize' : r.kind === 'dataset' ? 'size: 4.8M entities&#10;split: 90/5/5&#10;licence: CC BY 4.0&#10;preprocessing: lower-cased, deduplicated' : 'key: value'}">${esc(r.details ?? '')}</textarea>
+        ${pairs.length > 1 && pairs.some(([k]) => k) ? `<table class="tbl kv">${pairs.map(([k, v]) => `<tr><th>${esc(k)}</th><td class="mono">${esc(v)}</td></tr>`).join('')}</table>` : ''}</div>
+      <div class="sec"><div class="h">File <span class="spacer"></span><span style="text-transform:none;letter-spacing:0">a config, datasheet or schema</span></div>
+        ${r.fileId ? `<div class="file">${icon('description', 'sm')}<a class="mono tiny" href="${esc(url(r.fileId, true))}" download="${esc(r.name)}">${esc(r.name)}</a><span class="tiny lc-muted">${esc(bytes(r.size))}</span><span class="spacer"></span><label class="chip-add">Replace<input type="file" data-mupload="${esc(r.ref)}" hidden></label><button class="addx" data-act="mat-detach" data-ref="${esc(r.ref)}" title="Remove the file">×</button></div>
+          ${isText(r) ? (texts.get(r.fileId) == null ? '<div class="tiny lc-muted">Loading…</div>' : `<pre class="mat-pre">${esc(texts.get(r.fileId))}</pre>`) : ''}`
+          : `<label class="chip-add">+ Attach a file<input type="file" data-mupload="${esc(r.ref)}" hidden></label>`}
+      </div>
+      <div class="sec"><div class="h">Used by <span class="spacer"></span><span class="mono">${by.length || ''}</span></div>
+        ${by.map((x) => `<div class="prow" data-sel="${esc(x.ref)}" style="grid-template-columns:60px 1fr auto;padding:5px 0"><span class="mono no">${esc(no.get(x.ref) ?? '')}</span><span>${esc(labelOf(x))}</span><button class="addx" data-act="uses" data-ref="${esc(x.ref)}" data-m="${esc(r.ref)}" title="It doesn't use this">×</button></div>`).join('')}
+        ${xs.length ? `<select class="tiny" data-act="usedby-add" data-ref="${esc(r.ref)}" aria-label="Used by"><option value="">+ Used by…</option>${xs.map((x) => `<option value="${esc(x.ref)}">${esc(no.get(x.ref) ?? '')} ${esc(clip(labelOf(x), 50))}</option>`).join('')}</select>` : ''}
+      </div>
+      <div class="sec"><div class="chips"><span class="spacer"></span><button class="lc-btn sm danger" data-act="delete" data-ref="${esc(r.ref)}">Delete material</button></div></div>
+    </div>`
+  }
   function projectView(p) {
     const i = projects().findIndex((x) => x.id === p.id)
     const d = p.due ? due(p.due) : null
@@ -995,16 +1091,17 @@ export function mountPage(el, lc, { query = {} } = {}) {
       </header>
       <div class="work${side ? ' with-side' : ''}">
         <section class="lc-panel">
-          <div class="ph">${icon(view === 'map' ? 'account_tree' : view === 'book' ? 'menu_book' : 'table_rows', 'lc-ok')}<h2>${view === 'map' ? 'Cascading research diagram' : view === 'book' ? 'Lab book' : 'Research table'}</h2>
-            <div class="seg" role="group" aria-label="View"><button class="${view === 'map' ? 'on' : ''}" aria-pressed="${view === 'map'}" data-act="view" data-v="map" title="The research as a top-down diagram: aim, questions, experiments">${icon('account_tree', 'sm')}Map</button><button class="${view === 'cascade' || view === 'split' ? 'on' : ''}" aria-pressed="${view === 'cascade' || view === 'split'}" data-act="view" data-v="${view === 'split' ? 'split' : 'cascade'}" title="Everything as rows you can edit in place">${icon('table_rows', 'sm')}Table</button><button class="${view === 'book' ? 'on' : ''}" aria-pressed="${view === 'book'}" data-act="view" data-v="book" title="What you did and found, by day">${icon('menu_book', 'sm')}Lab book</button></div>
+          <div class="ph">${icon(view === 'map' ? 'account_tree' : view === 'book' ? 'menu_book' : view === 'materials' ? 'inventory_2' : 'table_rows', 'lc-ok')}<h2>${view === 'map' ? 'Cascading research diagram' : view === 'book' ? 'Lab book' : view === 'materials' ? 'Materials' : 'Research table'}</h2>
+            <div class="seg" role="group" aria-label="View"><button class="${view === 'map' ? 'on' : ''}" aria-pressed="${view === 'map'}" data-act="view" data-v="map" title="The research as a top-down diagram: aim, questions, experiments">${icon('account_tree', 'sm')}Map</button><button class="${view === 'cascade' || view === 'split' ? 'on' : ''}" aria-pressed="${view === 'cascade' || view === 'split'}" data-act="view" data-v="${view === 'split' ? 'split' : 'cascade'}" title="Everything as rows you can edit in place">${icon('table_rows', 'sm')}Table</button><button class="${view === 'book' ? 'on' : ''}" aria-pressed="${view === 'book'}" data-act="view" data-v="book" title="What you did and found, by day">${icon('menu_book', 'sm')}Lab book</button><button class="${view === 'materials' ? 'on' : ''}" aria-pressed="${view === 'materials'}" data-act="view" data-v="materials" title="Datasets, configurations, models and code the experiments share">${icon('inventory_2', 'sm')}Materials</button></div>
             ${view === 'cascade' || view === 'split' ? `<div class="seg" role="group" aria-label="Table layout"><button class="${view === 'cascade' ? 'on' : ''}" aria-pressed="${view === 'cascade'}" data-act="view" data-v="cascade" title="One table, sub-questions and experiments indented under their question">Cascade</button><button class="${view === 'split' ? 'on' : ''}" aria-pressed="${view === 'split'}" data-act="view" data-v="split" title="A table of questions and a table of experiments">Decomposed</button></div>` : ''}
             <span class="spacer"></span>
-            ${view !== 'book' ? (() => { const all = m.live(m.allQuestions(p.ref)).flatMap((q) => [q, ...m.live(m.experiments(q.ref))]); const any = all.some((r) => isExp(r.ref)); return `<button class="lc-btn sm" data-act="${any ? 'collapse-all' : 'expand-all'}" title="${any ? 'Close every item\'s details' : 'Open every item\'s details'}">${icon(any ? 'unfold_less' : 'unfold_more', 'sm')} ${any ? 'Collapse all' : 'Expand all'}</button>` })() : ''}
+            ${view === 'materials' ? '<button class="lc-btn sm" data-act="new-mat">+ Material</button>' : ''}
+            ${view !== 'book' && view !== 'materials' ? (() => { const all = m.live(m.allQuestions(p.ref)).flatMap((q) => [q, ...m.live(m.experiments(q.ref))]); const any = all.some((r) => isExp(r.ref)); return `<button class="lc-btn sm" data-act="${any ? 'collapse-all' : 'expand-all'}" title="${any ? 'Close every item\'s details' : 'Open every item\'s details'}">${icon(any ? 'unfold_less' : 'unfold_more', 'sm')} ${any ? 'Collapse all' : 'Expand all'}</button>` })() : ''}
             ${view === 'map' ? `<button class="lc-btn sm${ui.showEv ? ' btn-on' : ''}" data-act="toggle-ev" title="Show each experiment's figures and files">${icon('image', 'sm')} Evidence</button>` : ''}
-            ${view !== 'book' ? '<button class="lc-btn sm" data-act="add-q">+ RQ</button>' : ''}
+            ${view !== 'book' && view !== 'materials' ? '<button class="lc-btn sm" data-act="add-q">+ RQ</button>' : ''}
           </div>
-          ${view === 'book' ? `<div class="board">${bookView(p)}</div>` : view === 'map' || !m.live(m.questions(p.ref)).length ? `<div class="canvas board">${mapView(p)}</div>` : `<div class="board tview">${tableView(p)}</div>`}
-          ${view !== 'book' ? archivedList(p) : ''}
+          ${view === 'book' ? `<div class="board">${bookView(p)}</div>` : view === 'materials' ? `<div class="board">${materialsView(p)}</div>` : view === 'map' || !m.live(m.questions(p.ref)).length ? `<div class="canvas board">${mapView(p)}</div>` : `<div class="board tview">${tableView(p)}</div>`}
+          ${view !== 'book' && view !== 'materials' ? archivedList(p) : ''}
         </section>
         ${side}
       </div>
@@ -1189,6 +1286,11 @@ export function mountPage(el, lc, { query = {} } = {}) {
         saveOpen(); render()
       }
       else if (act === 'book-add') addBookEntry()
+      else if (act === 'new-mat') { ui.newMat = t.dataset.v || 'dataset'; ui.matFor = null; render(); focusSoon('[data-add="material"]') }
+      else if (act === 'new-mat-for' && r) { ui.matFor = r.ref; ui.newMat = 'dataset'; lc.ui.navigate(href({ p: project().id, v: 'materials' })) }
+      else if (act === 'mat-kind') { ui.newMat = t.dataset.v; render(); focusSoon('[data-add="material"]') }
+      else if (act === 'uses' && r) { m.toggleUses(r, t.dataset.m); render() }
+      else if (act === 'mat-detach' && r) { await m.detachFile(r); render() }
       else if (act === 'show-arch') { ui.showArch = !ui.showArch; render() }
       else if (act === 'archive' && r) { const on = !r.archived; m.setArchived(r, on); if (on) ui.showArch = true; render() }
       else if (act === 'close') { ui.sel = null; render() }
@@ -1231,6 +1333,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (e.key === 'Escape') {
       const back = ui.addingX ?? ui.addingSub ?? ui.menu
       if (ui.logDate) { e.preventDefault(); ui.logDate = null; render(); return }
+      if (ui.newMat) { e.preventDefault(); ui.newMat = null; ui.matFor = null; render(); return }
       if (ui.addingX || ui.addingQ || ui.addingSub || ui.newProject || ui.menu) { e.preventDefault(); ui.addingX = null; ui.addingQ = false; ui.addingSub = null; ui.newProject = false; ui.menu = null; render(); focusCard(back); return }
       if (ui.sel) { ui.sel = null; render(); return }
     }
@@ -1270,6 +1373,12 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (!v) return
     try {
       const kind = t.dataset.add
+      if (kind === 'material') {
+        const mt = m.addMaterial(t.dataset.ref, { title: v, kind: ui.newMat || 'dataset' })
+        const forX = ui.matFor ? rec(ui.matFor) : null
+        if (forX) m.toggleUses(forX, mt.ref)
+        ui.newMat = null; ui.matFor = null; ui.sel = mt.ref; render(); focusSoon('[data-field="details"]'); return
+      }
       if (kind === 'project') { const p = m.addProject(v); ui.newProject = false; lc.ui.navigate(href({ p: p.id })); return }
       if (kind === 'question') {
         const q = m.addQuestion(t.dataset.ref, v)
@@ -1306,6 +1415,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (t.dataset?.book === 'f') { ui.bookF = t.value; render(); return }
     try {
       if (t.dataset?.upload) { upload(t.dataset.upload, t.files); return }
+      if (t.dataset?.mupload) { const mt = rec(t.dataset.mupload); if (mt && t.files?.[0]) m.attachFile(mt, t.files[0]).then(() => render(), fail); return }
       if (t.dataset?.act === 'tfilter') { ui.tfilter = t.value; render(); return }
       if (t.dataset?.logdate) { const x = rec(t.dataset.ref); if (x && t.value) m.editLog(x, t.dataset.logdate, { date: t.value }); ui.logDate = null; dirty = true; return }
       const r = rec(t.dataset?.ref)
@@ -1315,6 +1425,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (t.dataset.act === 'plan') { m.setPlan(r, t.value || null); dirty = true }
       else if (t.dataset.act === 'move') { m.reparent(r, t.value); dirty = true }
       else if (t.dataset.act === 'also-add' && t.value) { m.toggleAlso(r, t.value); render() }
+      else if (t.dataset.act === 'uses-add' && t.value) { m.toggleUses(r, t.value); render() }
+      else if (t.dataset.act === 'usedby-add' && t.value) { m.toggleUses(rec(t.value), r.ref); render() }
     } catch (err) { fail(err); render() }
   }
   const onFocusOut = () => setTimeout(() => { if (dirty && !busy()) render() }, 0)

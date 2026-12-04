@@ -7,14 +7,14 @@ import { createDataDoor } from '../src/sdk/data.js'
 import { vocabOf } from '../src/sdk/manifest.js'
 import { checkFiles } from '../src/sdk/files.js'
 import { checkFilesCode } from '../server/registry.mjs'
-import { makeModel, TYPES, questionGlance, expandValues, parseVars, runsDone } from '../extensions/lab/model.js'
+import { makeModel, TYPES, LINKS, questionGlance, expandValues, parseVars, runsDone, metaPairs } from '../extensions/lab/model.js'
 import { brief, resolve, todayLine, cleanBrief } from '../server/mcp-brief.mjs'
 import { BRIEF } from '../extensions/lab/agents.js'
 import { parseCsv, tableTex, figureTex, tex, slug, kindOf } from '../extensions/lab/latex.js'
 
 function setup() {
   const state = { todos: [], deadlines: [], plans: [{ id: 'SP-01', title: 'PhD', status: 'active', psgs: [], sigs: [] }], timeBlocks: [], entities: [], relations: [] }
-  const tax = buildTaxonomy([vocabOf('tj/lab', { types: TYPES })])
+  const tax = buildTaxonomy([vocabOf('tj/lab', { types: TYPES, links: LINKS })])
   const door = createDataDoor({ getState: () => state, taxonomy: tax })
   const files = new Map()
   let n = 0
@@ -360,4 +360,31 @@ test('lab: a plan table kept on the experiment (older) becomes a table result', 
   assert.equal(m.get(x.ref).design, null)
   m.reconcile()
   assert.equal(m.evidence(x.ref).length, 1, 'once')
+})
+
+test('lab: materials are the project\'s, numbered M1…, shared by experiments, and in the brief', async () => {
+  const { m, state } = setup()
+  const p = m.addProject('P')
+  const q = m.addQuestion(p.ref, 'Q')
+  const x1 = m.addExperiment(q.ref, 'A'), x2 = m.addExperiment(q.ref, 'B')
+  const ds = m.addMaterial(p.ref, { title: 'Wikidata5M', kind: 'dataset' })
+  const cf = m.addMaterial(p.ref, { title: 'Optuna sweep', kind: 'config' })
+  assert.equal(m.addMaterial(p.ref, { title: 'x', kind: 'nonsense' }).kind, 'other')
+  m.update(cf, { details: 'sampler: TPE\nn_trials: 100\na plain note' })
+  assert.deepEqual(metaPairs(m.get(cf.ref).details), [['sampler', 'TPE'], ['n_trials', '100'], ['', 'a plain note']])
+  m.toggleUses(x1, ds.ref); m.toggleUses(x2, ds.ref); m.toggleUses(x1, cf.ref)
+  assert.deepEqual(m.usedBy(m.get(ds.ref)).map((x) => x.title), ['A', 'B'])
+  assert.deepEqual(m.usesOf(m.get(x1.ref)), [ds.ref, cf.ref])
+  m.toggleUses(m.get(x2.ref), ds.ref)
+  assert.deepEqual(m.usedBy(m.get(ds.ref)).map((x) => x.title), ['A'])
+  const { brief, cleanBrief, knownFields } = await import('../server/mcp-brief.mjs')
+  const { BRIEF } = await import('../extensions/lab/agents.js')
+  const cfg = cleanBrief(BRIEF)
+  const out = brief(state, { pkg: 'tj-coding/lab', cfg, all: true })
+  const text = typeof out === 'string' ? out : JSON.stringify(out)
+  assert.match(text, /M1/); assert.match(text, /Wikidata5M/)
+  const kf = knownFields(cfg).get('lab.Material')
+  for (const f of ['kind', 'version', 'source', 'details', 'fileId']) assert.ok(kf.has(f), f)
+  await m.remove(p)
+  assert.equal(m.materials(p.ref).length, 0)
 })
