@@ -319,7 +319,7 @@ export const STYLES = `
 .pp .sheet .canvas { background-color: transparent; }
 .pp .sheet .abstract, .pp .sheet .cards { padding-top: 8px; }
 .pp .verdict { font-size: 12px; font-weight: 700; color: var(--info); border: 1px solid color-mix(in srgb, var(--info) 50%, var(--border)); border-radius: 2px; padding: 0 6px; margin-right: 6px; }
-.pp .sc.g .story-label { font-weight: 600; }
+.pp .sc.g .story-label, .pp .sc.p .story-label { font-weight: 600; }
 .pp .sc-stack { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .pp ul.pts { margin: 2px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 .pp ul.pts li { padding-left: 2px; }
@@ -627,12 +627,13 @@ export function mountPage(el, lc, { query = {} } = {}) {
   }
   /** The logical points of an item, one per line: its own `points`, else its sentences split apart. */
   const sentences = (t) => String(t ?? '').split(/(?<=[.;?!])\s+(?=[A-Z0-9(])/).map((x) => x.trim()).filter(Boolean)
-  const pointsOf = (r) => {
-    const own = r.type === T.paper ? r.problemPoints : r.points
+  // A paper has two: part 'field' (CARS move 1: the territory) and 'problem' (opens move 2, above the gaps).
+  const pointsOf = (r, part = 'problem') => {
+    const own = r.type !== T.paper ? r.points : part === 'field' ? r.territoryPoints : r.problemPoints
     if (String(own ?? '').trim()) return String(own).split('\n').map((x) => x.replace(/^\s*(?:[-•*·]|\d+[.)])\s*/, '').trim()).filter(Boolean)
-    return r.type === T.paper ? [...sentences(r.motivation), ...sentences(r.problem)] : sentences(r.title)
+    return r.type !== T.paper ? sentences(r.title) : sentences(part === 'field' ? r.motivation : r.problem)
   }
-  const pts = (r, cls = '') => { const l = pointsOf(r); return l.length ? `<ul class="pts ${cls}">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '' }
+  const pts = (r, cls = '', part) => { const l = pointsOf(r, part); return l.length ? `<ul class="pts ${cls}">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '' }
   function storyCompact(p, no, risks) {
     const gaps = m.gaps(p.ref)
     const qs = m.questions(p.ref)
@@ -657,9 +658,11 @@ export function mountPage(el, lc, { query = {} } = {}) {
       : `<button class="addx" data-act="${kind === 'gap' ? 'add-gap' : 'add-q'}">+ ${kind === 'gap' ? 'Gap' : 'Question'}</button>`)
     return `<div class="abstract">
       <div class="ab-move" title="${esc(CARS[0].name)}: ${esc(CARS[0].what)}"><span class="mv">1</span><div class="ab-body">
-        <div class="ab-row${ui.side === p.ref ? ' sel' : ''}${p.problem ? '' : ' warn'}" data-sel="${esc(p.ref)}" tabindex="0"><span class="mono no">P</span><span class="ab-t"><b>${esc(p.problemLabel || 'The problem')}</b>${pts(p, 'ab-d') || '<span class="ab-d lc-muted">The problem: what\'s wrong in the world</span>'}</span><span class="ab-s"></span></div></div></div>
+        <div class="ab-row${ui.side === p.ref ? ' sel' : ''}" data-sel="${esc(p.ref)}" tabindex="0"><span class="mono no">F</span><span class="ab-t"><b>${esc(p.territoryLabel || 'The field')}</b>${pts(p, 'ab-d', 'field') || '<span class="ab-d lc-muted">Why the topic matters, what is known</span>'}</span><span class="ab-s"></span></div></div></div>
       <div class="two-col">
-        <div class="ab-move" title="${esc(CARS[1].name)}: ${esc(CARS[1].what)}"><span class="mv">2</span><div class="ab-body">${gaps.map(gapRow).join('')}${add('gap')}</div></div>
+        <div class="ab-move" title="${esc(CARS[1].name)}: ${esc(CARS[1].what)}"><span class="mv">2</span><div class="ab-body">
+          <div class="ab-row${ui.side === p.ref ? ' sel' : ''}${p.problem || p.problemPoints ? '' : ' warn'}" data-sel="${esc(p.ref)}" tabindex="0"><span class="mono no">P</span><span class="ab-t"><b>${esc(p.problemLabel || 'The problem')}</b>${pts(p, 'ab-d', 'problem') || '<span class="ab-d lc-muted">What\'s wrong or missing</span>'}</span><span class="ab-s"></span></div>
+          ${gaps.map(gapRow).join('')}${add('gap')}</div></div>
         <div class="ab-move" title="${esc(CARS[2].name)}: ${esc(CARS[2].what)}"><span class="mv">3</span><div class="ab-body">${qs.map(qRow).join('')}${add('question')}</div></div>
       </div>
     </div>`
@@ -702,15 +705,21 @@ export function mountPage(el, lc, { query = {} } = {}) {
       : `<button class="addx" data-act="${kind === 'gap' ? 'add-gap' : 'add-q'}">+ ${kind === 'gap' ? 'Gap' : 'Question'}</button>`)
     return `<div class="cards">
       <section class="move"><div class="colh" title="${esc(CARS[0].what)}"><span class="mv">1</span> ${esc(CARS[0].name)}</div>
-        <div class="sc p${p.problem ? '' : ' warnb'}${ui.side === p.ref ? ' sel' : ''}">
-          <div class="r"><button class="rowno mono big-no" data-sel="${esc(p.ref)}" title="Open">P</button><div class="sc-stack">
-            <button class="story-label q-label" data-sel="${esc(p.ref)}">${esc(p.problemLabel || 'The problem')}</button>
-            ${pts(p, 'sc-full') || '<div class="sc-full lc-muted">What\'s wrong in the world: open it to write it</div>'}
+        <div class="sc p${ui.side === p.ref ? ' sel' : ''}">
+          <div class="r"><button class="rowno mono big-no" data-sel="${esc(p.ref)}" title="Open">F</button><div class="sc-stack">
+            <button class="story-label q-label" data-sel="${esc(p.ref)}">${esc(p.territoryLabel || 'The field')}</button>
+            ${pts(p, 'sc-full', 'field') || '<div class="sc-full lc-muted">Why the topic matters, what is known: open it to write it</div>'}
           </div></div>
         </div>
       </section>
       <div class="two-col">
-        <section><div class="colh" title="${esc(CARS[1].what)}"><span class="mv">2</span> ${esc(CARS[1].name)} <span class="lc-muted sub">gaps</span><span class="spacer"></span><span class="mono lc-muted">${gaps.length}</span></div>${gaps.map(gapCard).join('')}${add('gap')}</section>
+        <section><div class="colh" title="${esc(CARS[1].what)}"><span class="mv">2</span> ${esc(CARS[1].name)} <span class="lc-muted sub">gaps</span><span class="spacer"></span><span class="mono lc-muted">${gaps.length}</span></div>
+          <div class="sc p${p.problem || p.problemPoints ? '' : ' warnb'}${ui.side === p.ref ? ' sel' : ''}">
+            <div class="r"><button class="rowno mono big-no" data-sel="${esc(p.ref)}" title="Open">P</button><div class="sc-stack">
+              <button class="story-label" data-sel="${esc(p.ref)}">${esc(p.problemLabel || 'The problem')}</button>
+              ${pts(p, 'sc-full', 'problem') || '<div class="sc-full lc-muted">What\'s wrong or missing: open it to write it</div>'}
+            </div></div>
+          </div>${gaps.map(gapCard).join('')}${add('gap')}</section>
         <section><div class="colh" title="${esc(CARS[2].what)}"><span class="mv">3</span> ${esc(CARS[2].name)} <span class="lc-muted sub">questions</span><span class="spacer"></span><span class="mono lc-muted">${qs.length}</span></div>${qs.map(qCard).join('')}${add('question')}</section>
       </div>
     </div>`
@@ -836,8 +845,12 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (r.type === T.paper) {
       const unused = m.unusedLab(p)
       return `<section class="lc-panel side">${head('Paper')}<div class="body">
-        <div class="f"><label>Label <span class="lc-muted" style="text-transform:none;letter-spacing:0">a few words, for the overview</span></label><input class="ghost title-in" data-field="problemLabel" data-ref="${esc(r.ref)}" value="${esc(r.problemLabel ?? '')}" placeholder="e.g. Language models age" aria-label="Label"></div>
-        <div class="f"><label>Points <span class="lc-muted" style="text-transform:none;letter-spacing:0">one per line, in order</span></label><textarea class="ghost pts-in" rows="3" data-field="problemPoints" data-ref="${esc(r.ref)}" placeholder="Why the topic matters&#10;What's wrong today&#10;What that costs">${esc(pointsOf(r).join('\n'))}</textarea></div>
+        <div class="sec"><div class="h"><span class="mv">1</span> The field</div>
+          <div class="f"><label>Label</label><input class="ghost title-in" data-field="territoryLabel" data-ref="${esc(r.ref)}" value="${esc(r.territoryLabel ?? '')}" placeholder="e.g. Language changes over time" aria-label="Field label"></div>
+          <div class="f"><label>Points <span class="lc-muted" style="text-transform:none;letter-spacing:0">one per line, in order</span></label><textarea class="ghost pts-in" rows="3" data-field="territoryPoints" data-ref="${esc(r.ref)}" placeholder="Why the topic matters&#10;What is known&#10;What prior work does">${esc(pointsOf(r, 'field').join('\n'))}</textarea></div></div>
+        <div class="sec"><div class="h"><span class="mv">2</span> The problem</div>
+          <div class="f"><label>Label</label><input class="ghost title-in" data-field="problemLabel" data-ref="${esc(r.ref)}" value="${esc(r.problemLabel ?? '')}" placeholder="e.g. No model between snapshots" aria-label="Problem label"></div>
+          <div class="f"><label>Points <span class="lc-muted" style="text-transform:none;letter-spacing:0">one per line, in order</span></label><textarea class="ghost pts-in" rows="3" data-field="problemPoints" data-ref="${esc(r.ref)}" placeholder="What's wrong or missing&#10;What it costs">${esc(pointsOf(r, 'problem').join('\n'))}</textarea></div></div>
         <details class="f sent"><summary>Sentences for the paper</summary>
           <label>Why it matters</label><textarea class="ghost" rows="2" data-field="motivation" data-ref="${esc(r.ref)}" placeholder="Why the topic matters (centrality)">${esc(r.motivation ?? '')}</textarea>
           <label>Problem</label><textarea class="ghost" rows="3" data-field="problem" data-ref="${esc(r.ref)}" placeholder="What's wrong in the world, in a sentence or two">${esc(r.problem ?? '')}</textarea></details>

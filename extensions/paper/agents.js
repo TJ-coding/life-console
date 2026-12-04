@@ -6,9 +6,10 @@ The paper holds the argument; the lab holds the evidence, the strategy plan the 
 Start with extension_brief: labels P-01 (paper), G1 (gap), Q1 (question), S4 (section), C4.1 (claim), O4.1.1
 (objection), S4 Figure 1 (exhibit), each with a #id that never changes. Lab records are refs with the lab's prefix: 'lab:EX1a.1',
 'lab:EX1.2 Figure 1', 'lab:#e02e' (the lab's extension_brief shows them).
-- paper.Paper {title, status: outline|drafting|review|submitted|rebuttal|accepted|rejected|camera, venue?, problemLabel?
-    (≤ 7 words), problemPoints (2-4 bullets, one per line: why it matters → what's wrong → what it costs), problem?
-    (what's wrong in the world, 1-2 sentences), motivation? (why it matters, one sentence), aim?, gap? (old: use Gaps), pages? (page limit), maxMain? (main-text exhibit budget, a number),
+- paper.Paper {title, status: outline|drafting|review|submitted|rebuttal|accepted|rejected|camera, venue?, territoryLabel?,
+    territoryPoints (CARS move 1, the field: why it matters → what is known), problemLabel?, problemPoints (opens move
+    2: what's wrong or missing → what it costs; labels ≤ 7 words, points one per line), motivation?/problem? (as
+    sentences), aim?, gap? (old: use Gaps), pages? (page limit), maxMain? (main-text exhibit budget, a number),
     goal? (the strategy plan goal or milestone no that gives the writing date, e.g. 'P-W-ACL': the brief reads its
     date from the plan), due? YYYY-MM-DD (the writing date when there's no goal), rules? (project rules, e.g. 'every results table reports
     persistence and the 3-year mean'), order}
@@ -25,7 +26,7 @@ per line; the overview shows the label over them) and title (the full sentence, 
     link:'answers', to:'Q1'}; main claims serve the contribution (or answer a question themselves). Order the questions as their answers come in Results.
 - paper.Section {title, kind: intro|related|method|setup|results|analysis|discussion|limitations|conclusion|appendix,
     order}; partOf Paper. Give every section a kind: the page groups them by IMRaD from it. The story
-    follows Swales' CARS moves: 1 territory (problem), 2 niche (gaps), 3 occupying it (questions, answers).
+    follows Swales' CARS moves: 1 territory (the field), 2 niche (problem, gaps), 3 occupying it (questions, answers).
 - paper.Claim {title (a short name), statement (one sentence, as it would read in the paper), role:
     contribution|main|supporting|motivation|limitation|future, strength: shows|suggests|consistent (is consistent
     with), status: draft|backed|weak|contested|cut, ci? (the CI behind a "shows", e.g. '[0.8, 2.1] pp'), order}

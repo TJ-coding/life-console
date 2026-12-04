@@ -62,8 +62,8 @@ export const IMRAD = [
 ]
 /** Swales' CARS model of an introduction: the three moves the Story is built on. */
 export const CARS = [
-  { n: 1, name: 'Establish the territory', what: 'why the topic matters, and the problem' },
-  { n: 2, name: 'Establish a niche', what: 'the gaps prior work leaves' },
+  { n: 1, name: 'Establish the territory', what: 'the field: why the topic matters and what is known' },
+  { n: 2, name: 'Establish a niche', what: 'the problem, and the gaps prior work leaves' },
   { n: 3, name: 'Occupy the niche', what: 'the questions this paper asks, its answers and contributions' },
 ]
 export const ROLES = { contribution: 'Contribution', main: 'Main', supporting: 'Supporting', motivation: 'Motivation', limitation: 'Limitation', future: 'Future work' }
