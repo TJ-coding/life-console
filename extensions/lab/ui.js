@@ -124,6 +124,8 @@ export const STYLES = `
 .lab .cmap .wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; shape-rendering: crispEdges; }
 .lab .cmap .wires path { fill: none; stroke: color-mix(in srgb, var(--muted) 55%, var(--border)); stroke-width: 1; }
 .lab .cmap .wires path.on { stroke: var(--info); stroke-width: 2; }
+.lab .cmap .wires path.also { stroke-dasharray: 5 4; stroke: color-mix(in srgb, var(--info) 60%, var(--border)); }
+.lab .prow .shared { font-size: 11px; }
 .lab .cnode { position: absolute; top: 0; box-sizing: border-box; background: var(--surface); border: 1px solid var(--border); border-radius: 2px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; cursor: pointer; min-width: 0; text-align: left; font: inherit; color: var(--text); }
 .lab .cnode:hover { border-color: var(--muted); }
 .lab .cnode.sel { border-color: var(--info); box-shadow: 0 0 0 2px var(--info); background: color-mix(in srgb, var(--info) 14%, var(--surface)); }
@@ -496,7 +498,9 @@ export function mountPage(el, lc, { query = {} } = {}) {
   }
   function qPct(q) {
     if (q.status === 'answered') return 100
-    const xs = [...m.live(m.experiments(q.ref)), ...m.live(m.subQuestions(q.ref)).flatMap((sq) => m.live(m.experiments(sq.ref)))].filter((x) => x.status !== 'abandoned')
+    // its own experiments, its sub-questions', and those under other questions that also answer it (once each)
+    const all = [...m.live(m.experiments(q.ref)), ...m.live(m.subQuestions(q.ref)).flatMap((sq) => m.live(m.experiments(sq.ref))), ...m.alsoExperiments(q.ref).filter((x) => !m.shelved(x))]
+    const xs = [...new Map(all.map((x) => [x.ref, x])).values()].filter((x) => x.status !== 'abandoned')
     return xs.length ? Math.round(xs.reduce((n, x) => n + xPct(x), 0) / xs.length) : 0
   }
   const projPct = (p) => { const qs = m.live(m.questions(p.ref)).filter((q) => q.status !== 'dropped'); return qs.length ? Math.round(qs.reduce((n, q) => n + qPct(q), 0) / qs.length) : 0 }
@@ -513,6 +517,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
    */
   const MAPGAP = { slot: 14, group: 30, row: 36, lbl: 18 }
   let mapEdges = []
+  /** Dashed connectors: a question to the experiments under other questions that also answer it (not part of the tree). */
+  let alsoEdges = []
   function mapView(p) {
     const qs = m.live(m.questions(p.ref))
     const no = numbers(p)
@@ -551,6 +557,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const slotW = Math.max(220, Math.floor((cw - MAPGAP.slot * (nSlots - groups.length) - MAPGAP.group * (groups.length - 1)) / nSlots))
     const nodes = []
     mapEdges = []
+    alsoEdges = m.allQuestions(p.ref).filter((q) => !m.shelved(q)).flatMap((q) => m.alsoExperiments(q.ref).filter((x) => !m.shelved(x)).map((x) => [q.ref, x.ref]))
     let x = 0
     const aimRef = p.ref
     const qNode = (q, sub, left, w) => {
@@ -663,6 +670,14 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const bus = top[rowA] + H[rowA] + MAPGAP.row / 2
       return `<path class="${lit(a, b) ? 'on' : ''}" d="M${x1},${y1} V${bus} H${x2} V${y2}"/>`
     })
+    // shared: from the question's corner, through its own lane below the tree's buses, into the experiment's top
+    for (const [a, b] of alsoEdges.filter(([a2, b2]) => at.has(a2) && at.has(b2))) {
+      const pa = at.get(a), pb = at.get(b)
+      const rowA = Number(pa.dataset.row ?? 0)
+      const lane = top[rowA] + H[rowA] + MAPGAP.row * 0.8
+      const x1 = pa.offsetLeft + pa.offsetWidth - 14, x2 = pb.offsetLeft + pb.offsetWidth - 14
+      paths.push(`<path class="also${lit(a, b) ? ' on' : ''}" d="M${x1},${pa.offsetTop + pa.offsetHeight} V${lane} H${x2} V${pb.offsetTop}"><title>Also answers</title></path>`)
+    }
     const svg = map.querySelector('.wires')
     svg.setAttribute('width', map.offsetWidth); svg.setAttribute('height', bottom + 6)
     svg.innerHTML = paths.join('')
@@ -722,6 +737,12 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const bus = x1 + GAP / 2
       return `<path class="${lit(a, b) ? 'on' : ''}" d="M${x1},${y1} H${bus} V${y2} H${x2}"/>`
     })
+    for (const [a, b] of alsoEdges.filter(([a2, b2]) => at.has(a2) && at.has(b2))) {
+      const pa = at.get(a), pb = at.get(b)
+      const x1 = pa.offsetLeft + pa.offsetWidth, y1 = pa.offsetTop + pa.offsetHeight - 14
+      const lane = x1 + GAP * 0.8, y2 = pb.offsetTop + pb.offsetHeight - 14
+      paths.push(`<path class="also${lit(a, b) ? ' on' : ''}" d="M${x1},${y1} H${lane} V${y2} H${pb.offsetLeft}"/>`)
+    }
     const svg = map.querySelector('.wires')
     svg.setAttribute('width', W); svg.setAttribute('height', H)
     svg.innerHTML = paths.join('')
@@ -913,9 +934,16 @@ export function mountPage(el, lc, { query = {} } = {}) {
         ${gl.openSubs ? '<div class="lc-warn">Marked answered, but a sub-question is still open.</div>' : ''}
         ${parent ? `<div class="tiny lc-muted">Sub-question of <a style="cursor:pointer" data-sel="${esc(parent.ref)}">${esc(no.get(parent.ref))} ${esc(parent.title)}</a></div>` : ''}
         ${grow(r, Q_FIELDS)}
-        <div class="sec"><div class="h">Experiments <span class="spacer"></span><span class="mono">${m.live(m.experiments(r.ref)).length || ''}</span></div>
-          ${m.live(m.experiments(r.ref)).map((xx) => `<div class="prow" data-sel="${esc(xx.ref)}" style="grid-template-columns:52px 1fr auto;padding:5px 0"><span class="mono no">${esc(no.get(xx.ref))}</span><span>${esc(labelOf(xx))}</span><span class="tiny lc-muted">${X_GLYPH[xx.status] ?? ''} ${esc((X_STATUS[xx.status] ?? '').toLowerCase())}</span></div>`).join('')}
+        ${(() => {
+          const ownX = m.live(m.experiments(r.ref))
+          const shared = m.alsoExperiments(r.ref).filter((xx) => !m.shelved(xx))
+          const others = m.projectExperiments(m.projectOf(r) ?? '').map(({ x: xx }) => xx).filter((xx) => !m.shelved(xx) && m.parentRef(xx) !== r.ref && !shared.some((s2) => s2.ref === xx.ref))
+          const row = (xx, sh) => `<div class="prow" data-sel="${esc(xx.ref)}" style="grid-template-columns:52px 1fr auto${sh ? ' auto' : ''};padding:5px 0"><span class="mono no">${esc(no.get(xx.ref))}</span><span>${esc(labelOf(xx))}${sh ? ` <span class="tiny lc-info shared" title="It sits under ${esc(no.get(m.parentRef(xx)) ?? '')} and also answers this question">· shared from ${esc(no.get(m.parentRef(xx)) ?? '')}</span>` : ''}</span><span class="tiny lc-muted">${X_GLYPH[xx.status] ?? ''} ${esc((X_STATUS[xx.status] ?? '').toLowerCase())}</span>${sh ? `<button class="addx" data-act="also" data-ref="${esc(xx.ref)}" data-q="${esc(r.ref)}" title="It doesn't answer this question">×</button>` : ''}</div>`
+          return `<div class="sec"><div class="h">Experiments <span class="spacer"></span><span class="mono">${ownX.length + shared.length || ''}</span></div>
+          ${ownX.map((xx) => row(xx, false)).join('')}${shared.map((xx) => row(xx, true)).join('')}
           <input class="ghost" data-add="experiment" data-ref="${esc(r.ref)}" placeholder="+ Experiment (Enter)" aria-label="New experiment">
+          ${others.length ? `<select class="tiny" data-act="link-x" data-ref="${esc(r.ref)}" aria-label="Link an existing experiment" title="An experiment under another question that answers this one too: it stays where it is, shared"><option value="">+ Link an existing experiment…</option>${others.map((xx) => `<option value="${esc(xx.ref)}">${esc(no.get(xx.ref) ?? '')} ${esc(clip(labelOf(xx), 50))}</option>`).join('')}</select>` : ''}`
+        })()}
         </div>
         ${sub ? '' : `<div class="sec"><div class="h">Sub-questions <span class="spacer"></span><span class="mono">${gl.subs ? `${gl.subsAnswered}/${gl.subs} answered` : ''}</span></div>
           ${subs.map((sq) => `<div class="prow" data-sel="${esc(sq.ref)}" style="grid-template-columns:52px 1fr auto;padding:5px 0"><span class="mono no">${esc(no.get(sq.ref))}</span><span>${esc(labelOf(sq))}${sq.archived ? ' <span class="tiny lc-muted">· archived</span>' : ''}</span><span class="tiny lc-muted">${Q_GLYPH[sq.status] ?? ''} ${esc(Q_STATUS[sq.status] ?? '').toLowerCase()}</span></div>`).join('')}
@@ -1519,6 +1547,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (t.dataset.act === 'plan') { m.setPlan(r, t.value || null); dirty = true }
       else if (t.dataset.act === 'move') { m.reparent(r, t.value); dirty = true }
       else if (t.dataset.act === 'also-add' && t.value) { m.toggleAlso(r, t.value); render() }
+      else if (t.dataset.act === 'link-x' && t.value) { m.toggleAlso(rec(t.value), r.ref); render() }
       else if (t.dataset.act === 'uses-add' && t.value) { m.toggleUses(r, t.value); render() }
       else if (t.dataset.act === 'usedby-add' && t.value) { m.toggleUses(rec(t.value), r.ref); render() }
     } catch (err) { fail(err); render() }
