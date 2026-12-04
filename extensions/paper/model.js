@@ -18,7 +18,7 @@
 //   paper.Objection  what a reviewer will say         ─ partOf ─▶ paper.Claim
 //   paper.Exhibit    a figure or table in the paper   ─ partOf ─▶ paper.Section, ─ about ─▶ lab.Evidence
 //
-// The story runs top-down: problem → gaps → questions → their answers (contributions) → main claims → lab evidence.
+// The story runs top-down: field → gaps → questions → their answers (contributions) → main claims → lab evidence.
 // Each check follows it one link down (a gap no question closes, a question nothing answers, a main claim that
 // answers no question); a claim under a question still open is planned, so an early outline isn't all warnings.
 //
@@ -63,7 +63,7 @@ export const IMRAD = [
 /** Swales' CARS model of an introduction: the three moves the Story is built on. */
 export const CARS = [
   { n: 1, name: 'Establish the territory', what: 'the field: why the topic matters and what is known' },
-  { n: 2, name: 'Establish a niche', what: 'the problem, and the gaps prior work leaves' },
+  { n: 2, name: 'Establish a niche', what: 'the gaps prior work leaves, and why they matter' },
   { n: 3, name: 'Occupy the niche', what: 'the questions this paper asks, its answers and contributions' },
 ]
 export const ROLES = { contribution: 'Contribution', main: 'Main', supporting: 'Supporting', motivation: 'Motivation', limitation: 'Limitation', future: 'Future work' }
@@ -313,7 +313,7 @@ export function makeModel(lc) {
       return out
     },
 
-    // ── the story: problem → gaps → questions → answers ──
+    // ── the story: field → gaps → questions → answers ──
     /** The gaps a question closes (refs). */
     closesOf: (q) => d.links(q.ref).filter((l) => l.s === q.ref && l.p === L.closes && typeOf(l.o) === T.gap).map((l) => l.o),
     /** The questions that close a gap. */
@@ -369,7 +369,7 @@ export function makeModel(lc) {
       const out = []
       const qs = m.questions(p.ref)
       const live = qs.filter((q) => Q_LIVE.includes(q.status || 'open'))
-      if (!qs.length) out.push({ ref: p.ref, kind: 'story', text: 'no research questions yet: write the story first (problem, gaps, questions)' })
+      if (!qs.length) out.push({ ref: p.ref, kind: 'story', text: 'no research questions yet: write the story first (field, gaps, questions)' })
       for (const g of m.gaps(p.ref)) {
         if (!m.closedBy(g).some((q) => Q_LIVE.includes(q.status || 'open'))) out.push({ ref: g.ref, kind: 'story', text: 'no question closes this gap: a promise the paper doesn\'t keep' })
         if (!String(g.cites ?? '').trim() && !d.links(g.ref).some((l) => l.s === g.ref && l.p === L.cites)) out.push({ ref: g.ref, kind: 'story', text: 'no citation: show the prior work that leaves the gap' })

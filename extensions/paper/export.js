@@ -42,9 +42,10 @@ export function skeleton(m, p, { fmt = 'latex', labLabel = () => '', today = '' 
   const comment = (s) => (md ? `<!-- ${s} -->` : `% ${s}`)
   if (md) out.push(`# ${p.title}`, '')
   else out.push(`% ${p.title}: skeleton from Life Console Paper${today ? ` (${today})` : ''}`, '% Figures: copy the lab files into figures/ (the Research lab page downloads each one).', '')
-  // the story, as notes for writing the introduction: problem, gaps (with what they cite), questions and answers
+  // the story, as notes for writing the introduction: the field, gaps (with what they cite), questions and answers
   const no = m.numbers(p)
   const story = [
+    ...String(p.territoryPoints ?? '').split('\n').map((x) => x.trim()).filter(Boolean).map((x) => `Field: ${x}`),
     p.problem ? `Problem: ${p.problem}` : '',
     p.aim ? `Aim: ${p.aim}` : '',
     p.gap ? `Gap: ${p.gap}` : '',

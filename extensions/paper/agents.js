@@ -6,10 +6,9 @@ The paper holds the argument; the lab holds the evidence, the strategy plan the 
 Start with extension_brief: labels P-01 (paper), G1 (gap), Q1 (question), S4 (section), C4.1 (claim), O4.1.1
 (objection), S4 Figure 1 (exhibit), each with a #id that never changes. Lab records are refs with the lab's prefix: 'lab:EX1a.1',
 'lab:EX1.2 Figure 1', 'lab:#e02e' (the lab's extension_brief shows them).
-- paper.Paper {title, status: outline|drafting|review|submitted|rebuttal|accepted|rejected|camera, venue?, territoryLabel?,
-    territoryPoints (CARS move 1, the field: why it matters → what is known), problemLabel?, problemPoints (opens move
-    2: what's wrong or missing → what it costs; labels ≤ 7 words, points one per line), motivation?/problem? (as
-    sentences), aim?, gap? (old: use Gaps), pages? (page limit), maxMain? (main-text exhibit budget, a number),
+- paper.Paper {title, status: outline|drafting|review|submitted|rebuttal|accepted|rejected|camera, venue?, territoryLabel? (≤ 7
+    words), territoryPoints (CARS move 1, the field, one per line: why it matters, real-world stakes → what is known).
+    No problem field: what is missing is a Gap, the broadest first. motivation? (the field as a sentence), aim?, pages? (page limit), maxMain? (main-text exhibit budget, a number),
     goal? (the strategy plan goal or milestone no that gives the writing date, e.g. 'P-W-ACL': the brief reads its
     date from the plan), due? YYYY-MM-DD (the writing date when there's no goal), rules? (project rules, e.g. 'every results table reports
     persistence and the 3-year mean'), order}
@@ -26,7 +25,7 @@ per line; the overview shows the label over them) and title (the full sentence, 
     link:'answers', to:'Q1'}; main claims serve the contribution (or answer a question themselves). Order the questions as their answers come in Results.
 - paper.Section {title, kind: intro|related|method|setup|results|analysis|discussion|limitations|conclusion|appendix,
     order}; partOf Paper. Give every section a kind: the page groups them by IMRaD from it. The story
-    follows Swales' CARS moves: 1 territory (the field), 2 niche (problem, gaps), 3 occupying it (questions, answers).
+    follows Swales' CARS moves: 1 territory (the field), 2 niche (gaps), 3 occupying it (questions, answers).
 - paper.Claim {title (a short name), statement (one sentence, as it would read in the paper), role:
     contribution|main|supporting|motivation|limitation|future, strength: shows|suggests|consistent (is consistent
     with), status: draft|backed|weak|contested|cut, ci? (the CI behind a "shows", e.g. '[0.8, 2.1] pp'), order}
@@ -69,16 +68,16 @@ export const BRIEF = {
   open: 'paper.Claim',
   levels: [
     {
-      type: 'paper.Paper', prefix: 'P', title: 'papers', status: 'status', closed: ['accepted', 'rejected'], due: 'due', goal: 'goal', dueName: 'writing due', show: ['problem', 'aim', 'gap', 'motivation', 'rules'],
+      type: 'paper.Paper', prefix: 'P', title: 'papers', status: 'status', closed: ['accepted', 'rejected'], due: 'due', goal: 'goal', dueName: 'writing due', show: ['territoryPoints', 'aim', 'motivation', 'rules'],
       head: [
-        { title: 'Problem', field: 'problem' },
+        { title: 'The field', field: 'territoryPoints' },
         { title: 'Gaps', type: 'paper.Gap', list: true, links: [{ name: 'closed by', link: 'paper.closes', from: 'paper.Question' }] },
         { title: 'Questions', type: 'paper.Question', list: true, links: [{ name: 'claims', ...ANSWERS }, { name: 'lab', link: 'about', dir: 'out', from: 'lab' }] },
         { title: 'Lab questions not in this paper', type: 'lab.Question', within: 'about', unused: { link: 'about', from: 'paper.Question' } },
         { title: 'Contributions', type: 'paper.Claim', where: { role: 'contribution', status: ['draft', 'backed', 'weak', 'contested'] } },
         { title: 'Exhibits', type: 'paper.Exhibit', by: 'placement', values: ['main', 'appendix'], max: 'maxMain' },
       ],
-      fields: { venue: 'venue', problemLabel: 'problem label', problem: 'problem', aim: 'aim', gap: 'gap', motivation: 'motivation', goal: 'plan goal', pages: 'page limit', maxMain: 'main exhibit budget', rules: 'project rules' },
+      fields: { venue: 'venue', territoryLabel: 'field label', territoryPoints: 'field points', problem: 'problem (older)', aim: 'aim', gap: 'gap', motivation: 'motivation', goal: 'plan goal', pages: 'page limit', maxMain: 'main exhibit budget', rules: 'project rules' },
     },
     { type: 'paper.Section', prefix: 'S', title: 'sections', fields: { kind: 'kind' } },
     { type: 'paper.Claim', prefix: 'C', title: 'claims', status: 'status', closed: ['cut'], fields: { statement: 'statement', role: 'role', strength: 'strength', ci: 'CI' }, watch: ['statement', 'status', 'strength'] },
@@ -109,7 +108,7 @@ export const BRIEF = {
     { type: 'paper.Question', when: { status: QL }, with: { ...ANSWERS, where: { status: OPEN } }, without: { ...ANSWERS, where: { role: 'main', status: OPEN } }, say: 'its answer has no main claim behind it' },
     { type: 'paper.Question', when: { status: 'answered' }, with: { ...ANSWERS, where: { role: 'main', status: OPEN } }, without: { ...ANSWERS, where: { role: 'main', status: 'backed' } }, say: 'marked answered, but no main claim behind it is backed' },
     { type: 'paper.Question', when: { role: 'primary', status: QL }, with: { ...ANSWERS, where: { status: 'contested' } }, say: 'a primary question with contested claims: the headline is at risk' },
-    { type: 'paper.Paper', noKid: { type: 'paper.Question' }, say: 'no research questions yet: write the story first (problem, gaps, questions)' },
+    { type: 'paper.Paper', noKid: { type: 'paper.Question' }, say: 'no research questions yet: write the story first (field, gaps, questions)' },
     { type: 'paper.Paper', inOrder: { type: 'paper.Question', ...ANSWERS, where: { role: 'main' } }, say: 'questions are answered in another order than they are asked: reorder the questions, or the results' },
     { type: 'paper.Objection', when: { status: 'open' }, say: 'a reviewer objection with no answer yet' },
     { type: 'paper.Paper', noKid: { type: 'paper.Section', where: { kind: 'limitations' } }, say: 'no Limitations section (ACL/ARR requires one)' },

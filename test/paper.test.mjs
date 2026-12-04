@@ -156,7 +156,7 @@ test("paper: the agents' brief runs the checks, with the lab's records live", ()
   ] })
   assert.throws(() => changeData(state, { pkg: 'tj/paper', reads: new Set(['lab']), resolve: res, known: knownFields(cfg), changes: [{ op: 'update', ref: m.allClaims(p.ref)[0].c.ref, fields: { strenght: 'shows' } }] }), /strenght/)
   const b = brief(state, { pkg: 'tj/paper', cfg, others, ms: MS })
-  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d\)\n {2}Problem: not written yet\n {2}Gaps: none yet\n {2}Questions: none yet\n {2}Contributions: none yet\n {2}Exhibits: main 0 · appendix 0\n\nOpen claims/)
+  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d\)\n {2}The field: not written yet\n {2}Gaps: none yet\n {2}Questions: none yet\n {2}Contributions: none yet\n {2}Exhibits: main 0 · appendix 0\n\nOpen claims/)
   assert.match(b, /- P-01 C4\.1 #\w+ Dynamics help: wording too strong: "shows" with no CI given/)
   assert.match(b, /- P-01 C4\.1 #\w+ Dynamics help: contradicted, and not addressed[^\n]*: lab EX1c\.1 #\w+ "Against own b0 in JS" \(done; outcome refutes\)/)
   assert.match(b, /- P-01 C4\.2 #\w+ Every row: backed only by results that are inconclusive or refute it: lab EX1b\.1/)
@@ -201,7 +201,7 @@ test('paper: writing date from the plan, the head, CI and pending contradictions
   ])
   m.addExhibit(results.ref, fig.ref, 'main')
   const b = brief(state, { pkg: 'tj/paper', cfg, others, ms: MS })
-  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d, from P-W-ACL\)\n {2}Problem: not written yet\n {2}Gaps: none yet\n {2}Questions: none yet\n {2}Contributions: C1\.1 backed\n {2}Exhibits: main 1 \/ 6 · appendix 0\n\nOpen claims/)
+  assert.match(b, /^# Paper \(tj\/paper\): brief for 2026-12-03\n\nP-01 #\w+ ACL paper: outline · writing due 2026-12-11 \(in 8d, from P-W-ACL\)\n {2}The field: not written yet\n {2}Gaps: none yet\n {2}Questions: none yet\n {2}Contributions: C1\.1 backed\n {2}Exhibits: main 1 \/ 6 · appendix 0\n\nOpen claims/)
   // a running experiment contradicting is pending, not a firm contradiction; "shows" with a supporting result but no CI
   assert.match(b, /C4\.1 #\w+ Dynamics help: contradicted \(pending\): a run that isn't finished may disagree: lab EX1b\.2 #\w+ "Rerun exps 25-36" \(planned; no due date\)\n/)
   assert.match(b, /⇄ contradicts ← lab EX1b\.2 #\w+ "Rerun exps 25-36" \(planned; no due date\) — note: "may not hold on rows 25-36"/)
@@ -232,7 +232,7 @@ test('paper: writing date from the plan, the head, CI and pending contradictions
   assert.equal(m.evidenceOf(m.get(c.ref)).filter((x) => x.broken).length, 0)
 })
 
-test('paper: the story, top-down: problem, gaps, questions and their answers; checks one link down; planned claims', () => {
+test('paper: the story, top-down: the field, gaps, questions and their answers; checks one link down; planned claims', () => {
   const { state, m, p, proj, rq1, fig, ex11, lab } = setup()
   const others = [{ pkg: 'tj/lab', title: 'Research lab', cfg: cleanBrief(LAB_BRIEF) }, { pkg: 'tj/paper', title: 'Paper', cfg: cleanBrief(BRIEF) }]
   const cfg = cleanBrief(BRIEF)
@@ -240,7 +240,7 @@ test('paper: the story, top-down: problem, gaps, questions and their answers; ch
   const run = (changes) => changeData(state, { pkg: 'tj/paper', reads: new Set(['lab']), resolve: res, known: knownFields(cfg), changes, links: LINKS.map((l) => l.id) })
   const sec = (k) => m.sections(p.ref).find((s) => s.kind === k)
   m.setLab(p, proj.ref)
-  m.update(m.get(p.ref), { problem: 'Diachronic LMs go stale after their cutoff.' })
+  m.update(m.get(p.ref), { territoryPoints: 'Diachronic LMs go stale after their cutoff.' })
   // the frame first: two gaps, three questions, in one call; labels G1, Q1 work at once
   run([
     { op: 'create', type: 'Gap', as: 'g1', fields: { title: 'No work forecasts the LM itself beyond the cutoff', kind: 'method', order: 1 } },
@@ -292,7 +292,7 @@ test('paper: the story, top-down: problem, gaps, questions and their answers; ch
 
   // the brief: the story first, with the warnings beside each piece
   const b = brief(state, { pkg: 'tj/paper', cfg, others, ms: MS })
-  assert.match(b, /\n {2}Problem: Diachronic LMs go stale after their cutoff\.\n {2}Gaps:\n {4}G1 #\w+ No work forecasts the LM itself beyond the cutoff · closed by Q1 answered {2}⚠ no citation: show the prior work that leaves the gap\n {4}G2 #\w+ Gains are not separated from smoothing · closed by Q2 partial ⚑ {2}✔\n/)
+  assert.match(b, /\n {2}The field: Diachronic LMs go stale after their cutoff\.\n {2}Gaps:\n {4}G1 #\w+ No work forecasts the LM itself beyond the cutoff · closed by Q1 answered {2}⚠ no citation: show the prior work that leaves the gap\n {4}G2 #\w+ Gains are not separated from smoothing · closed by Q2 partial ⚑ {2}✔\n/)
   assert.match(b, /\n {4}Q1 #\w+ \[primary\] Can a forecast beat persistence leak-free\? · answered · claims C1\.1 backed, C4\.1 backed · lab RQ1 "Does forecasting beat persistence\?" {2}✔\n/)
   assert.match(b, /\n {4}Q2 #\w+ \[primary\] Is the gain dynamics or a better present\? · partial · claims C4\.2 contested {2}⚠ no answer sentence[^\n]*; a primary question with contested claims: the headline is at risk\n/)
   assert.match(b, /\n {4}Q3 #\w+ \[secondary\] Does it transfer to arXiv\? · open · claims C4\.3 draft {2}✔\n/)
