@@ -43,7 +43,7 @@ export const LINKS = [
   { id: L.answers, kindOf: 'serves', desc: 'A claim (a contribution) answers a paper question' },
   { id: L.cites, kindOf: 'relatedTo', desc: 'A gap cites the prior work that leaves it' },
 ]
-export const G_KIND = { method: 'No method', evaluation: 'No evaluation', confounded: 'Confounded', setting: 'Untested setting', sampling: 'Observed time points', scale: 'High-dimensional data' }
+export const G_KIND = { method: 'No method', evaluation: 'No evaluation', confounded: 'Confounded', setting: 'Untested setting', sampling: 'Observed time points', scale: 'High-dimensional data', evolution: 'Language dynamics' }
 export const Q_ROLE = { primary: 'Primary', secondary: 'Secondary' }
 export const Q_STATUS = { open: 'Open', partial: 'Partial', answered: 'Answered', dropped: 'Dropped' }
 const Q_LIVE = ['open', 'partial', 'answered']

@@ -16,7 +16,7 @@ Start with extension_brief: labels P-01 (paper), G1 (gap), Q1 (question), S4 (se
 The story, top-down (write it first; it is the spine, sections are where each piece is told):
 A gap or question has three forms, always fill all three: label (≤ 7 words), points (the logic as short bullets, one
 per line; the overview shows the label over them) and title (the full sentence, as it reads in the paper).
-- paper.Gap {label, points (2-4: what prior work does → what it leaves out → why it matters), title, kind: method|evaluation|confounded|setting|sampling|scale, cites
+- paper.Gap {label, points (2-4: what prior work does → what it leaves out → why it matters), title, kind: method|evaluation|confounded|setting|sampling|scale|evolution, cites
     (the prior work that leaves it: citation keys, 'hamilton2016; rosin2022'), order}; partOf Paper
 - paper.Question {label, points (1-3: what is asked, under which conditions), title, role:
     primary|secondary, verdict (one or two words: Yes|Partly|Mixed|No), answer (the paper's answer, one sentence),

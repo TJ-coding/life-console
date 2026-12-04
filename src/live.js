@@ -5,6 +5,7 @@ import { toast } from './store'
 import { trustUrl, api } from './sdk/client.js'
 import { loadPlugins } from './sdk/loader.js'
 import { typingIn } from './keys.js'
+import { pull, sync } from './sync.js'
 
 /** The focused element, inside shadow roots too. */
 const deepActive = () => { let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a }
@@ -12,7 +13,7 @@ const deepActive = () => { let a = document.activeElement; while (a?.shadowRoot?
 /** `tick` goes up whenever Claude changed an extension (the Extensions screen refreshes on it). */
 export const live = reactive({ tick: 0 })
 let source = null
-let devTimer
+let devTimer, pullTimer, pluginTimer
 
 export function startLive() {
   if (source || typeof EventSource === 'undefined') return
@@ -33,6 +34,13 @@ export function startLive() {
       // Reload now, unless the person is typing (then ask, so nothing they're writing is lost)
       if (typingIn({ target: document.activeElement, composedPath: () => [deepActive()] })) toast('Live test ended: reload to stop the draft', { label: 'Reload', run: () => location.reload() }, 60000)
       else location.reload()
+    } else if (m.type === 'state') {
+      // the planner was saved somewhere else (another device, ChatGPT or Claude over MCP): fetch it now
+      if (m.version !== sync.version) { clearTimeout(pullTimer); pullTimer = setTimeout(pull, 150) }
+    } else if (m.type === 'plugins') {
+      // a new version of an installed extension: load it in place (auto-update, if on, moves to it)
+      clearTimeout(pluginTimer)
+      pluginTimer = setTimeout(loadPlugins, 400)
     } else if (m.type === 'changed') {
       live.tick++
       // a removed or switched-off extension keeps running on this page until it reloads

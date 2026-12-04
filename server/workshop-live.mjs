@@ -259,6 +259,8 @@ export function createWorkshopLive({ db = null, log = () => {} } = {}) {
     },
     /** Ask the workshop page to do something: { type: 'open', pkg } or { type: 'use' }. */
     tell: (uid, msg) => { room(uid).aiAt = Date.now(); broadcast(uid, msg) },
+    /** Tell this account's open console pages something changed (no room is made for an account with none open). */
+    signal: (uid, msg) => { const r = rooms.get(uid); if (r) for (const res of r.watchers) write(res, msg) },
     close() { for (const r of rooms.values()) for (const res of [...r.clients, ...r.watchers]) try { res.end() } catch { /* gone */ } rooms.clear() },
   }
 }

@@ -169,6 +169,26 @@ export async function createApp({ cfg, db, pool, log = console.log }) {
   const secureFor = (req) => cfg.cookieSecure && (!appHost || req.headers.host === appHost)
 
   const live = createWorkshopLive({ db, log })
+  // every planner save (a device, an AI over MCP, the scheduler…) tells that account's open pages at once, so they
+  // pull it now instead of at their next 30 s poll
+  const saveQuietly = planner.save
+  planner.save = async (userId, o) => {
+    const r = await saveQuietly(userId, o)
+    if (r?.ok) live.signal(userId, { type: 'state', version: r.version })
+    return r
+  }
+  // a new version of an extension: the accounts that have it installed load it (auto-update, if on, moves them to it)
+  const publishQuietly = registry.publish
+  registry.publish = async (user, b) => {
+    const r = await publishQuietly(user, b)
+    if (r?.name && !r.reused) {
+      try {
+        const rows = await db.select({ u: pluginInstalls.userId }).from(pluginInstalls).where(eq(pluginInstalls.packageName, r.name))
+        for (const { u } of rows) live.signal(u, { type: 'plugins', pkg: r.name, version: r.version })
+      } catch (e) { log(`[live] plugins signal: ${e.message}`) }
+    }
+    return r
+  }
   const oauth = createMcpOAuth({ db, auth, log, secureFor: (req) => secureFor(req), appUrl: cfg.appUrl })
   const consent = createConsent({ db, auth, registry, vault, log, secureFor: (req) => secureFor(req), providers: cfg.oauthProviders ?? {}, appUrl: cfg.appUrl, planner, pods, podClient, siteOf, fed, live, oauth, checkDraft: staticCheck })
   /**
