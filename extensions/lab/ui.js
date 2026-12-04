@@ -19,6 +19,25 @@ const localDay = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTi
 /** 0 → a, 25 → z, 26 → aa (as the agents' brief letters sub-questions). */
 const letter = (k) => { let s = ''; for (let n = k + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(97 + ((n - 1) % 26)) + s; return s }
 const icon = (name, cls = '') => `<span class="lc-icon ${cls}">${name}</span>`
+const clip = (s, n = 60) => { s = String(s ?? '').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s }
+
+/*
+ * A question or experiment has three forms, as in Paper: a short label (the name on the map and in tables), its
+ * points (the logic as short bullets, one per line) and its full wording (title). Without points, the full wording's
+ * sentences stand in; without a label, the wording cut short.
+ */
+const sentences = (t) => String(t ?? '').split(/(?<=[.;?!])\s+(?=[A-Z0-9(])/).map((x) => x.trim()).filter(Boolean)
+export const pointsOf = (r) => {
+  if (String(r.points ?? '').trim()) return String(r.points).split('\n').map((x) => x.replace(/^\s*(?:[-•*·]|\d+[.)])\s*/, '').trim()).filter(Boolean)
+  return sentences(r.title)
+}
+export const labelOf = (r) => String(r.label ?? '').trim() || clip(r.title, 60)
+/** The label over its points; the points are left out when they would only repeat the label. */
+function named(r) {
+  const l = pointsOf(r)
+  const same = !String(r.label ?? '').trim() && !String(r.points ?? '').trim() && l.length === 1 && l[0].length <= 60
+  return `<span class="lbl">${esc(labelOf(r))}</span>${same || !l.length ? '' : `<ul class="pts">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`}`
+}
 
 /** "in 3d" / "today" / "2d late", and how urgent it is. */
 function due(date, today = todayISO()) {
@@ -105,6 +124,20 @@ export const STYLES = `
 .lab .node .r { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lab .node .nm { font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .lab .node .sub { font-size: 12px; color: var(--muted); }
+.lab .node .r.top { align-items: flex-start; }
+.lab .nmw { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lab .nmw .lbl { font-weight: 600; font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.lab ul.pts { margin: 2px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; line-height: 1.4; }
+.lab ul.pts li::marker { color: var(--muted); }
+.lab .ttab .nmw { cursor: pointer; padding: 2px 4px; }
+.lab .ttab .nmw:hover .lbl { color: var(--accent); }
+.lab .f textarea.ghost { min-height: 0; overflow: hidden; resize: none; field-sizing: content; line-height: 1.5; }
+.lab details.sent > summary { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
+.lab details.sent[open] > summary { margin-bottom: 3px; }
+.lab .archbar { padding: 8px 12px 10px; border-top: 1px dashed var(--border); }
+.lab .archlist { margin-top: 6px; }
+.lab .archlist .prow { opacity: .8; }
+.lab .arch-note { display: flex; align-items: center; gap: 8px; }
 .lab .proj { align-self: center; width: min(360px, 100%); border-color: var(--accent); }
 .lab .bar { height: 3px; background: var(--surface-2); } .lab .bar i { display: block; height: 100%; background: var(--accent); }
 .lab .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
@@ -300,7 +333,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     ${ui.newProject ? '<span class="tab"><input class="ghost" data-add="project" placeholder="Project name… (Enter)" aria-label="New project"></span>' : `<button class="tab add" data-act="new-project">+ New project</button>`}
   </nav>`
   function progress(p) {
-    const qs = m.questions(p.ref)
+    const qs = m.live(m.questions(p.ref))
     return { total: qs.length, answered: qs.filter((q) => q.status === 'answered').length }
   }
   const field = (r, f) => {
@@ -320,7 +353,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
   }
 
   function mapView(p) {
-    const qs = m.questions(p.ref)
+    const qs = m.live(m.questions(p.ref))
     const no = numbers(p)
     const g = progress(p)
     const projNode = `<div class="node proj${ui.sel === p.ref ? ' sel' : ''}" data-sel="${esc(p.ref)}">
@@ -340,7 +373,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const evs = ui.showEv ? m.evidence(x.ref) : []
       const also = m.alsoFor(x)
       return `<div class="node x st-${esc(x.status)}${ui.sel === x.ref ? ' sel' : ''}" data-sel="${esc(x.ref)}" tabindex="0">
-        <div class="r"><span class="mono no">${no.get(x.ref)}</span><span class="nm">${esc(x.title)}</span>${outcome(x)}</div>
+        <div class="r top"><span class="mono no">${no.get(x.ref)}</span><div class="nmw">${named(x)}</div>${outcome(x)}</div>
         <div class="r">${xStatus(x)}${x.status === 'waiting' && x.waitingOn ? `<span class="tiny lc-muted wait-on" title="Waiting on">${esc(x.waitingOn)}</span>` : ''}<span class="spacer"></span>${d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : ''}</div>
         ${x.caveat ? `<div class="tiny lc-warn clip1" title="Caveat: ${esc(x.caveat)}">⚠ ${esc(x.caveat)}</div>` : ''}
         ${also.length ? `<div class="tiny lc-muted mono">also ${also.map((r) => esc(no.get(r) ?? '')).join(', ')}</div>` : ''}
@@ -348,13 +381,13 @@ export function mountPage(el, lc, { query = {} } = {}) {
       </div>`
     }
     /** Experiments from other questions that also answer this one: a pointer, not a copy. */
-    const alsoNodes = (q) => m.alsoExperiments(q.ref).map((x) => `<div class="node x also st-${esc(x.status)}" data-sel="${esc(x.ref)}" tabindex="0" title="Under ${esc(no.get(m.parentRef(x)) ?? '')}; also answers this question">
-        <div class="r"><span class="mono no">↳ ${no.get(x.ref) ?? ''}</span><span class="nm">${esc(x.title)}</span>${outcome(x)}</div></div>`).join('')
+    const alsoNodes = (q) => m.alsoExperiments(q.ref).filter((x) => !m.shelved(x)).map((x) => `<div class="node x also st-${esc(x.status)}" data-sel="${esc(x.ref)}" tabindex="0" title="Under ${esc(no.get(m.parentRef(x)) ?? '')}; also answers this question">
+        <div class="r"><span class="mono no">↳ ${no.get(x.ref) ?? ''}</span><span class="nm">${esc(labelOf(x))}</span>${outcome(x)}</div></div>`).join('')
     // Adding is done from the question's own "+" (or E / S with it selected); the name box opens where the new
     // item will appear. A question with nothing under it keeps one faint prompt, so a new question says what's next.
     const newX = (q) => (ui.addingX === q.ref ? `<input class="ghost addx-in" data-add="experiment" data-ref="${esc(q.ref)}" placeholder="Experiment name… (Enter · Esc)" aria-label="New experiment under ${esc(no.get(q.ref))}">` : '')
     const newSub = (q) => (ui.addingSub === q.ref ? `<input class="ghost addx-in" data-add="question" data-ref="${esc(q.ref)}" placeholder="Sub-question… (Enter · Esc)" aria-label="New sub-question under ${esc(no.get(q.ref))}">` : '')
-    const empty = (q, sub) => (ui.addingX !== q.ref && ui.addingSub !== q.ref && !m.experiments(q.ref).length && (sub || !m.subQuestions(q.ref).length)
+    const empty = (q, sub) => (ui.addingX !== q.ref && ui.addingSub !== q.ref && !m.live(m.experiments(q.ref)).length && (sub || !m.live(m.subQuestions(q.ref)).length)
       ? `<button class="addx" data-act="add-x" data-ref="${esc(q.ref)}">+ Experiment</button>` : '')
     const addMenu = (q, sub) => {
       if (sub) return `<button class="qadd" data-act="add-x" data-ref="${esc(q.ref)}" title="Add an experiment (E)" aria-label="Add an experiment to ${esc(no.get(q.ref))}">+</button>`
@@ -366,20 +399,20 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const ev = m.supporting(q.ref)
       const warn = gl.needsEvidence || gl.openSubs
       return `<div class="node q${sub ? ' subq' : ''} st-${esc(q.status)}${warn ? ' warn' : ''}${ui.sel === q.ref ? ' sel' : ''}${ui.menu === q.ref ? ' menu-open' : ''}" data-sel="${esc(q.ref)}" tabindex="0">
-          <div class="r"><span class="mono no">${no.get(q.ref)}</span><span class="nm">${esc(q.title)}</span>${addMenu(q, sub)}</div>
+          <div class="r top"><span class="mono no">${no.get(q.ref)}</span><div class="nmw">${named(q)}</div>${addMenu(q, sub)}</div>
           <div class="r tiny mono"><span class="${warn ? 'lc-warn' : gl.toConfirm ? 'lc-info' : q.status === 'answered' ? 'lc-ok' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : gl.openSubs ? '! sub-question open' : gl.toConfirm ? '? which result answers it' : `${Q_GLYPH[q.status] ?? ''} ${esc(Q_STATUS[q.status] ?? q.status).toLowerCase()}`}</span><span class="spacer"></span>${gl.subs ? `<span class="lc-muted" title="Sub-questions answered">${gl.subsAnswered}/${gl.subs} sub</span>` : ''}${ev.length ? `<span class="lc-muted">${icon('image', 'sm')}${ev.length}</span>` : ''}</div>
         </div>`
     }
     const cols = qs.map((q) => {
-      const subs = m.subQuestions(q.ref)
+      const subs = m.live(m.subQuestions(q.ref))
       return `<div class="col">
         ${qNode(q)}
         <div class="kids">
-          ${m.experiments(q.ref).map(xNode).join('')}
+          ${m.live(m.experiments(q.ref)).map(xNode).join('')}
           ${newX(q)}
           ${alsoNodes(q)}
           ${empty(q, false)}
-          ${subs.map((sq) => `<div class="subwrap">${qNode(sq, true)}<div class="kids">${m.experiments(sq.ref).map(xNode).join('')}${newX(sq)}${alsoNodes(sq)}${empty(sq, true)}</div></div>`).join('')}
+          ${subs.map((sq) => `<div class="subwrap">${qNode(sq, true)}<div class="kids">${m.live(m.experiments(sq.ref)).map(xNode).join('')}${newX(sq)}${alsoNodes(sq)}${empty(sq, true)}</div></div>`).join('')}
           ${newSub(q)}
         </div>
       </div>`
@@ -395,10 +428,13 @@ export function mountPage(el, lc, { query = {} } = {}) {
    */
   function tableView(p) {
     const no = numbers(p)
-    const qs = m.questions(p.ref)
+    const qs = m.live(m.questions(p.ref))
+    const xsOf = (q) => m.live(m.experiments(q.ref))
+    const subsOf = (q) => m.live(m.subQuestions(q.ref))
     const sel = (r) => (ui.sel === r.ref ? ' sel' : '')
     const num = (r, extra = '') => `<button class="rowno mono no" data-sel="${esc(r.ref)}" title="Open ${esc(no.get(r.ref) ?? '')}">${extra}${esc(no.get(r.ref) ?? '')}</button>`
-    const title = (r, label) => `<input class="ghost w" data-field="title" data-ref="${esc(r.ref)}" value="${esc(r.title)}" aria-label="${esc(label)}">`
+    // as on the map: the label over its points; the full wording is edited in the side panel
+    const title = (r) => `<div class="nmw" data-sel="${esc(r.ref)}" title="${esc(r.title)}">${named(r)}</div>`
     const opts = (map, v) => Object.entries(map).map(([k, t]) => `<option value="${k}"${(v ?? '') === k ? ' selected' : ''}>${esc(t)}</option>`).join('')
     const qStatus = (q) => `<select class="ghost cell-sel st-${esc(q.status)}" data-field="status" data-ref="${esc(q.ref)}" aria-label="Status of ${esc(no.get(q.ref))}">${opts(Q_STATUS, q.status)}</select>`
     const xStat = (x) => `<select class="ghost cell-sel st-${esc(x.status)}" data-field="status" data-ref="${esc(x.ref)}" aria-label="Status of ${esc(no.get(x.ref))}">${opts(X_STATUS, x.status)}</select>`
@@ -427,27 +463,27 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const xRow = (x, depth) => `<tr class="tx st-${esc(x.status)}${sel(x)}"><td>${num(x)}</td>
         <td style="padding-left:${6 + depth * 18}px"><div class="cellnm">${title(x, `Title of ${no.get(x.ref)}`)}${xNote(x) ? `<div class="tiny lc-muted note">${esc(xNote(x))}</div>` : ''}</div></td>
         <td>${xStat(x)}</td><td>${date(x, 'due')}</td><td>${outc(x)}</td><td>${results(m.evidence(x.ref).length)}</td><td></td></tr>`
-      const alsoRow = (x, depth) => `<tr class="tx also${sel(x)}"><td>${num(x, '↳ ')}</td><td style="padding-left:${6 + depth * 18}px" colspan="5"><span class="lc-muted">${esc(x.title)}</span> <span class="tiny lc-muted">· under ${esc(no.get(m.parentRef(x)) ?? '')}, also answers this</span></td><td></td></tr>`
+      const alsoRow = (x, depth) => `<tr class="tx also${sel(x)}"><td>${num(x, '↳ ')}</td><td style="padding-left:${6 + depth * 18}px" colspan="5"><span class="lc-muted">${esc(labelOf(x))}</span> <span class="tiny lc-muted">· under ${esc(no.get(m.parentRef(x)) ?? '')}, also answers this</span></td><td></td></tr>`
       const qRow = (q, depth) => `<tr class="tq${depth ? ' sub' : ''} st-${esc(q.status)}${sel(q)}"><td>${num(q)}</td>
         <td style="padding-left:${6 + depth * 18}px"><div class="cellnm">${title(q, `Question ${no.get(q.ref)}`)}<div class="tiny note">${qNote(q)}</div></div></td>
         <td>${qStatus(q)}</td><td></td><td></td><td>${results(m.supporting(q.ref).length)}</td><td class="addcell">${add(q, depth > 0)}</td></tr>`
-      const block = (q, depth) => [qRow(q, depth), ...m.experiments(q.ref).map((x) => xRow(x, depth + 1)), addRow(q, 'x', depth + 1), ...m.alsoExperiments(q.ref).map((x) => alsoRow(x, depth + 1))].join('')
-      const body = qs.map((q) => block(q, 0) + m.subQuestions(q.ref).map((sq) => block(sq, 1)).join('') + addRow(q, 'sub', 1)).join('')
+      const block = (q, depth) => [qRow(q, depth), ...xsOf(q).map((x) => xRow(x, depth + 1)), addRow(q, 'x', depth + 1), ...m.alsoExperiments(q.ref).filter((x) => !m.shelved(x)).map((x) => alsoRow(x, depth + 1))].join('')
+      const body = qs.map((q) => block(q, 0) + subsOf(q).map((sq) => block(sq, 1)).join('') + addRow(q, 'sub', 1)).join('')
       return `<div class="twrap"><table class="tbl ttab casc"><thead><tr><th style="width:74px">No.</th><th>Question / experiment</th><th style="width:130px">Status</th><th style="width:128px">Due</th><th style="width:118px">Outcome</th><th style="width:46px" title="Results (figures, tables, files)">Res.</th><th style="width:34px"></th></tr></thead><tbody>${body}</tbody></table></div>${addQ}`
     }
 
     // Decomposed: questions, then experiments (filtered to one question if asked)
-    const allQ = m.allQuestions(p.ref)
-    const qBody = qs.map((q) => [q, ...m.subQuestions(q.ref)]).flat().map((q) => {
+    const allQ = qs.flatMap((q) => [q, ...subsOf(q)])
+    const qBody = allQ.map((q) => {
       const sub = m.isSub(q)
-      const xs = m.experiments(q.ref)
+      const xs = xsOf(q)
       return `<tr class="tq${sub ? ' sub' : ''} st-${esc(q.status)}${sel(q)}"><td>${num(q)}</td>
         <td style="padding-left:${sub ? 24 : 6}px"><div class="cellnm">${title(q, `Question ${no.get(q.ref)}`)}<div class="tiny note">${qNote(q)}</div></div></td>
         <td>${qStatus(q)}</td><td class="mono tiny">${xs.length ? `${xs.filter((x) => !isOpen(x)).length}/${xs.length} done` : '<span class="lc-muted">none</span>'}</td><td>${results(m.supporting(q.ref).length)}</td><td class="addcell">${add(q, sub)}</td></tr>${addRow(q, 'x', sub ? 2 : 1)}${sub ? '' : ''}`
     }).join('') + qs.map((q) => addRow(q, 'sub', 1)).join('')
     const f = ui.tfilter && allQ.some((q) => q.ref === ui.tfilter) ? ui.tfilter : ''
     const inF = (q) => !f || q.ref === f || m.parentRef(q) === f
-    const xs = allQ.filter(inF).flatMap((q) => m.experiments(q.ref))
+    const xs = allQ.filter(inF).flatMap(xsOf)
     const xBody = xs.map((x) => `<tr class="tx st-${esc(x.status)}${sel(x)}"><td>${num(x)}</td>
         <td><div class="cellnm">${title(x, `Title of ${no.get(x.ref)}`)}${xNote(x) ? `<div class="tiny lc-muted note">${esc(xNote(x))}</div>` : ''}</div></td>
         <td class="mono tiny lc-muted">${esc(no.get(m.parentRef(x)) ?? '')}</td><td>${xStat(x)}</td><td>${date(x, 'start')}</td><td>${date(x, 'due')}</td><td>${outc(x)}</td><td>${results(m.evidence(x.ref).length)}</td></tr>`).join('')
@@ -458,6 +494,19 @@ export function mountPage(el, lc, { query = {} } = {}) {
       <div class="twrap"><table class="tbl ttab"><thead><tr><th style="width:74px">No.</th><th>Experiment</th><th style="width:60px">Under</th><th style="width:130px">Status</th><th style="width:128px">Start</th><th style="width:128px">Due</th><th style="width:118px">Outcome</th><th style="width:46px">Res.</th></tr></thead><tbody>${xBody || '<tr><td></td><td colspan="7" class="lc-muted">No experiments yet: + on a question adds one.</td></tr>'}</tbody></table></div></div>`
   }
 
+  /** Label, points, then the full wording folded: the item's three forms (as in Paper). */
+  const forms = (r, { what, ph }) => `
+    <div class="f"><label>Short label</label><input class="ghost title-in" data-field="label" data-ref="${esc(r.ref)}" value="${esc(r.label ?? '')}" placeholder="${esc(clip(r.title, 60) || 'A few words')}" aria-label="Short label"></div>
+    <div class="f"><label>Points <span class="lc-muted" style="text-transform:none;letter-spacing:0">one per line, in order</span></label><textarea class="ghost pts-in" rows="2" data-field="points" data-ref="${esc(r.ref)}" placeholder="${ph}" aria-label="Points">${esc(pointsOf(r).join('\n'))}</textarea></div>
+    <details class="f sent"${r.title ? '' : ' open'}><summary>${what}</summary><textarea class="ghost" rows="2" data-field="title" data-ref="${esc(r.ref)}" aria-label="${what}">${esc(r.title)}</textarea></details>`
+  /** Archived (or shelved with its question): a note with Restore. */
+  const archNote = (r, no) => {
+    if (r.archived) return `<div class="lc-info arch-note"><span style="flex:1">Archived: kept with its results, but off the map, the table, Today and Deadlines.</span><button class="lc-btn sm" data-act="archive" data-ref="${esc(r.ref)}">Restore</button></div>`
+    if (!m.shelved(r)) return ''
+    let up = rec(m.parentRef(r)); while (up && !up.archived) up = rec(m.parentRef(up))
+    return up ? `<div class="lc-info">Archived with <a style="cursor:pointer" data-sel="${esc(up.ref)}">${esc(no.get(up.ref) ?? '')} ${esc(labelOf(up))}</a>.</div>` : ''
+  }
+  const archBtn = (r) => `<button class="lc-btn sm" data-act="archive" data-ref="${esc(r.ref)}" title="${r.archived ? 'Put it back on the map' : 'Set it aside: off the map and table, kept with its results'}">${icon(r.archived ? 'unarchive' : 'inventory_2', 'sm')} ${r.archived ? 'Restore' : 'Archive'}</button>`
   function sideView(p) {
     const r = rec(ui.sel)
     if (!r) return ''
@@ -483,7 +532,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const candidates = [...new Set(xs)].flatMap((x) => m.evidence(x.ref))
       const parent = sub ? rec(m.parentRef(r)) : null
       return `<section class="lc-panel side">${head('Research question')}<div class="body">
-        <textarea class="ghost title-in" data-field="title" data-ref="${esc(r.ref)}" rows="2" aria-label="Research question">${esc(r.title)}</textarea>
+        ${archNote(r, no)}
+        ${forms(r, { what: 'Full question', ph: 'What we ask&#10;Under which conditions&#10;Why it matters' })}
         <div class="seg" role="group" aria-label="Status">${Object.entries(Q_STATUS).map(([k, v]) => `<button class="${r.status === k ? 'on' : ''}" data-act="set" data-k="status" data-v="${k}" data-ref="${esc(r.ref)}">${Q_GLYPH[k]} ${esc(v)}</button>`).join('')}</div>
         ${gl.needsEvidence ? '<div class="lc-warn">Marked answered, but no evidence backs it yet. Pick a figure or table below.</div>' : ''}
         ${gl.toConfirm ? '<div class="lc-info">Marked answered, and its experiments have outcomes. Which figure or table answers it? Pick it below.</div>' : ''}
@@ -491,7 +541,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
         ${parent ? `<div class="tiny lc-muted">Sub-question of <a style="cursor:pointer" data-sel="${esc(parent.ref)}">${esc(no.get(parent.ref))} ${esc(parent.title)}</a></div>` : ''}
         ${grow(r, Q_FIELDS)}
         ${sub ? '' : `<div class="sec"><div class="h">Sub-questions <span class="spacer"></span><span class="mono">${gl.subs ? `${gl.subsAnswered}/${gl.subs} answered` : ''}</span></div>
-          ${subs.map((sq) => `<div class="prow" data-sel="${esc(sq.ref)}" style="grid-template-columns:52px 1fr auto;padding:5px 0"><span class="mono no">${esc(no.get(sq.ref))}</span><span>${esc(sq.title)}</span><span class="tiny lc-muted">${Q_GLYPH[sq.status] ?? ''} ${esc(Q_STATUS[sq.status] ?? '').toLowerCase()}</span></div>`).join('')}
+          ${subs.map((sq) => `<div class="prow" data-sel="${esc(sq.ref)}" style="grid-template-columns:52px 1fr auto;padding:5px 0"><span class="mono no">${esc(no.get(sq.ref))}</span><span>${esc(labelOf(sq))}${sq.archived ? ' <span class="tiny lc-muted">· archived</span>' : ''}</span><span class="tiny lc-muted">${Q_GLYPH[sq.status] ?? ''} ${esc(Q_STATUS[sq.status] ?? '').toLowerCase()}</span></div>`).join('')}
           <input class="ghost" data-add="question" data-ref="${esc(r.ref)}" placeholder="+ Sub-question (Enter)" aria-label="New sub-question">
           ${subs.length ? '<div class="tiny lc-muted">You set this question\'s status yourself: its sub-questions don\'t change it.</div>' : ''}
         </div>`}
@@ -499,14 +549,14 @@ export function mountPage(el, lc, { query = {} } = {}) {
           ${candidates.length ? `<div class="evgrid">${candidates.map((e) => evThumb(e, m.supports(e, r.ref))).join('')}</div><div class="tiny lc-muted">Click a file to mark it as answering this question.</div>` : '<div class="lc-muted">Evidence comes from its experiments: add a figure or table to one, then mark it here.</div>'}
           ${candidates.map((e) => `<button hidden data-act="supports" data-ref="${esc(e.ref)}" data-q="${esc(r.ref)}"></button>`).join('')}
         </div>
-        <div class="sec"><button class="lc-btn sm danger" data-act="delete" data-ref="${esc(r.ref)}">Delete question</button></div>
+        <div class="sec"><div class="chips">${archBtn(r)}<span class="spacer"></span><button class="lc-btn sm danger" data-act="delete" data-ref="${esc(r.ref)}">Delete question</button></div></div>
       </div></section>`
     }
     if (r.type !== T.experiment) return ''
     const x = r
     const q = rec(m.parentRef(x))
     const also = m.alsoFor(x).map(rec).filter(Boolean)
-    const allQs = m.allQuestions(p.ref)
+    const allQs = m.allQuestions(p.ref).filter((qq) => !m.shelved(qq) || qq.ref === m.parentRef(x))
     const evs = m.evidence(x.ref)
     const todos = m.todos(x)
     const d = isOpen(x) ? due(x.due) : null
@@ -514,7 +564,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const log = x.log ?? []
     const nums = { figure: 0, table: 0, data: 0, doc: 0 }
     return `<section class="lc-panel side drop" tabindex="-1" data-drop="${esc(x.ref)}" data-paste="${esc(x.ref)}">${head('Experiment', d ? `<span class="mono tiny ${d.cls}">${icon('alarm', 'sm')} ${esc(d.text)}</span>` : '')}<div class="body">
-      <textarea class="ghost title-in" data-field="title" data-ref="${esc(x.ref)}" rows="1" aria-label="Experiment name">${esc(x.title)}</textarea>
+      ${archNote(x, no)}
+      ${forms(x, { what: 'Full description', ph: 'What it tests&#10;How&#10;What would count as success' })}
       <div class="seg" role="group" aria-label="Status">${['planned', 'running', 'waiting', 'analysing', 'done'].map((k) => `<button class="${x.status === k ? 'on' : ''}" data-act="set" data-k="status" data-v="${k}" data-ref="${esc(x.ref)}">${X_GLYPH[k]} ${esc(X_STATUS[k])}</button>`).join('')}</div>
       ${grow(x, X_FIELDS)}
       <div class="sec"><div class="h">Where the work lives</div>${grow(x, WHERE_FIELDS)}</div>
@@ -542,14 +593,15 @@ export function mountPage(el, lc, { query = {} } = {}) {
         <div class="chips">
           ${q ? `<span class="lc-chip mono" title="Where it sits">${esc(no.get(q.ref))}</span>` : ''}
           ${also.map((aq) => `<span class="lc-chip mono" title="${esc(aq.title)}">${esc(no.get(aq.ref) ?? '')} <button class="addx" data-act="also" data-ref="${esc(x.ref)}" data-q="${esc(aq.ref)}" title="It doesn't answer this one">×</button></span>`).join('')}
-          ${allQs.length > 1 + also.length ? `<select class="tiny" data-act="also-add" data-ref="${esc(x.ref)}" aria-label="Also answers"><option value="">+ Also answers…</option>${allQs.filter((qq) => qq.ref !== q?.ref && !also.some((aq) => aq.ref === qq.ref)).map((qq) => `<option value="${esc(qq.ref)}">${esc(no.get(qq.ref))} ${esc(qq.title.slice(0, 40))}</option>`).join('')}</select>` : ''}
+          ${allQs.length > 1 + also.length ? `<select class="tiny" data-act="also-add" data-ref="${esc(x.ref)}" aria-label="Also answers"><option value="">+ Also answers…</option>${allQs.filter((qq) => qq.ref !== q?.ref && !also.some((aq) => aq.ref === qq.ref)).map((qq) => `<option value="${esc(qq.ref)}">${esc(no.get(qq.ref))} ${esc(clip(labelOf(qq), 40))}</option>`).join('')}</select>` : ''}
         </div>
       </div>
       <div class="sec"><div class="chips">
         ${!showResult ? `<button class="chip-add" data-reveal="result" data-ref="${esc(x.ref)}">+ Results: figures, tables</button>` : ''}
         <span class="spacer"></span>
-        <select class="tiny" data-act="move" data-ref="${esc(x.ref)}" title="Move to another research question">${allQs.map((qq) => `<option value="${esc(qq.ref)}"${qq.ref === q?.ref ? ' selected' : ''}>→ ${esc(no.get(qq.ref))} ${esc(qq.title.slice(0, 40))}</option>`).join('')}</select>
+        <select class="tiny" data-act="move" data-ref="${esc(x.ref)}" title="Move to another research question">${allQs.map((qq) => `<option value="${esc(qq.ref)}"${qq.ref === q?.ref ? ' selected' : ''}>→ ${esc(no.get(qq.ref))} ${esc(clip(labelOf(qq), 40))}</option>`).join('')}</select>
         <button class="lc-btn sm" data-act="set" data-k="status" data-v="${x.status === 'abandoned' ? 'planned' : 'abandoned'}" data-ref="${esc(x.ref)}">${x.status === 'abandoned' ? 'Reopen' : 'Abandon'}</button>
+        ${archBtn(x)}
         <button class="lc-btn sm danger" data-act="delete" data-ref="${esc(x.ref)}" title="Delete this experiment">${icon('delete', 'sm')}</button>
       </div></div>
     </div></section>`
@@ -609,7 +661,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const d = p.due ? due(p.due) : null
     const planRef = m.planOf(p)
     const plan = planRef ? rec(planRef) : null
-    const open = m.projectExperiments(p.ref).filter(({ x }) => isOpen(x))
+    const open = m.projectExperiments(p.ref).filter(({ x }) => isOpen(x) && !m.shelved(x))
     const side = ui.sel ? sideView(p) : ''
     return `<div class="lab">
       ${tabs(p)}
@@ -633,7 +685,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
             ${view === 'map' ? `<button class="lc-btn sm${ui.showEv ? ' btn-on' : ''}" data-act="toggle-ev" title="Show evidence thumbnails on experiments">${icon('image', 'sm')} Evidence</button>` : ''}
             <button class="lc-btn sm" data-act="add-q">+ RQ</button>
           </div>
-          ${view === 'map' || !m.questions(p.ref).length ? `<div class="canvas board">${mapView(p)}</div>` : `<div class="board tview">${tableView(p)}</div>`}
+          ${view === 'map' || !m.live(m.questions(p.ref)).length ? `<div class="canvas board">${mapView(p)}</div>` : `<div class="board tview">${tableView(p)}</div>`}
+          ${archivedList(p)}
         </section>
         ${side}
       </div>
@@ -641,12 +694,21 @@ export function mountPage(el, lc, { query = {} } = {}) {
       ${ui.more ? moreView(p, open) : ''}
     </div>`
   }
+  /** Archived questions and experiments, folded under the map: open one to read it or restore it. */
+  function archivedList(p) {
+    const arch = m.archived(p.ref)
+    if (!arch.length) return ''
+    const no = numbers(p)
+    return `<div class="archbar"><button class="addx tiny" data-act="show-arch" aria-expanded="${!!ui.showArch}">${icon(ui.showArch ? 'expand_less' : 'expand_more', 'sm')} Archived · ${arch.length}</button>
+      ${ui.showArch ? `<div class="archlist">${arch.map((r) => `<div class="prow${ui.sel === r.ref ? ' sel' : ''}" data-sel="${esc(r.ref)}" style="grid-template-columns:64px 1fr auto"><span class="mono no">${esc(no.get(r.ref) ?? '')}</span><span>${esc(labelOf(r))} <span class="tiny lc-muted">${r.type === T.question ? 'question' : 'experiment'}${r.type === T.experiment || m.isSub(r) ? ` · under ${esc(no.get(m.parentRef(r)) ?? '')}` : ''}</span></span><button class="lc-btn sm" data-act="archive" data-ref="${esc(r.ref)}">Restore</button></div>`).join('')}</div>` : ''}
+    </div>`
+  }
   function moreView(p, open) {
     const no = numbers(p)
     const logs = m.projectExperiments(p.ref).flatMap(({ x }) => (x.log ?? []).map((e) => ({ e, x }))).sort((a, b) => b.e.at.localeCompare(a.e.at)).slice(0, 30)
     return `<div class="work with-side" style="grid-template-columns:1fr 1fr">
       <section class="lc-panel"><div class="ph"><h2>Open experiments</h2><span class="spacer"></span><span class="mono tiny lc-muted">${open.length}</span></div>
-        ${open.map(({ x }) => { const d = due(x.due); return `<div class="prow" data-sel="${esc(x.ref)}" style="grid-template-columns:60px 1fr auto"><span class="mono no">${no.get(x.ref)}</span><span>${esc(x.title)} ${xStatus(x)}</span><span class="mono tiny ${d?.cls ?? ''}">${d ? esc(d.text) : ''}</span></div>` }).join('') || '<div class="lc-muted" style="padding:10px 12px">None open.</div>'}
+        ${open.map(({ x }) => { const d = due(x.due); return `<div class="prow" data-sel="${esc(x.ref)}" style="grid-template-columns:60px 1fr auto"><span class="mono no">${no.get(x.ref)}</span><span>${esc(labelOf(x))} ${xStatus(x)}</span><span class="mono tiny ${d?.cls ?? ''}">${d ? esc(d.text) : ''}</span></div>` }).join('') || '<div class="lc-muted" style="padding:10px 12px">None open.</div>'}
       </section>
       <section class="lc-panel"><div class="ph"><h2>Log</h2></div>
         ${logs.map(({ e, x }) => `<div class="prow" data-sel="${esc(x.ref)}" style="grid-template-columns:50px 60px 1fr"><span class="mono tiny lc-muted">${esc(e.at.slice(5, 10).replace('-', '/'))}</span><span class="mono no">${no.get(x.ref)}</span><span>${esc(e.text)}</span></div>`).join('') || '<div class="lc-muted" style="padding:10px 12px">Nothing logged yet.</div>'}
@@ -669,18 +731,18 @@ export function mountPage(el, lc, { query = {} } = {}) {
     return `<div class="lab">
       ${tabs(null)}
       ${next ? `<section class="lc-panel hero ${d.cls === 'lc-danger' ? 'danger' : d.cls === 'lc-warn' ? 'warn' : ''}" data-go="${esc(href({ p: next.p.id, s: next.x.id }))}">
-        <div><div class="tiny upper lc-muted">Next experiment due · ${xStatus(next.x)}</div><div class="ttl">${esc(next.x.title)}</div><div class="lc-muted tiny">${esc(next.q.title)} · ${esc(next.p.title)}</div></div>
+        <div><div class="tiny upper lc-muted">Next experiment due · ${xStatus(next.x)}</div><div class="ttl">${esc(labelOf(next.x))}</div><div class="lc-muted tiny">${esc(labelOf(next.q))} · ${esc(next.p.title)}</div></div>
         <div style="text-align:right"><div class="big ${d.cls}">${esc(d.text)}</div><div class="tiny lc-muted mono">${esc(d.md)}</div></div>
       </section>` : ''}
       ${ps.map((p, i) => {
-        const qs = m.questions(p.ref)
+        const qs = m.live(m.questions(p.ref))
         const g = progress(p)
         return `<section class="lc-panel">
           <div class="ph" data-go="${esc(href({ p: p.id }))}" style="cursor:pointer"><span class="mono no">RP-${pad(i + 1)}</span><h2 style="text-transform:none;letter-spacing:0;font-size:15px">${esc(p.title)}</h2><span class="tiny lc-muted">${esc(STAGES[p.stage] ?? '')}</span><span class="spacer"></span><span class="mono tiny">${g.answered}/${g.total} answered</span><button class="lc-btn sm">Open ${icon('chevron_right', 'sm')}</button></div>
           ${qs.map((q, j) => {
             const gl = questionGlance(m, q)
-            return `<div class="prow" data-go="${esc(href({ p: p.id, s: q.id }))}"><span class="mono no rq">RQ${j + 1}</span><span>${esc(q.title)} <span class="tiny ${gl.needsEvidence ? 'lc-warn' : gl.toConfirm ? 'lc-info' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : gl.toConfirm ? '? which result answers it' : `${Q_GLYPH[q.status]} ${esc(Q_STATUS[q.status]).toLowerCase()}`}</span></span>
-              <span class="xs">${[...m.experiments(q.ref), ...m.subQuestions(q.ref).flatMap((sq) => m.experiments(sq.ref))].map((x) => { const dd = isOpen(x) ? due(x.due) : null; return `<span class="xchip st-${esc(x.status)}" title="${esc(x.title)}">${X_GLYPH[x.status]}${dd ? ` <span class="${dd.cls}">${esc(dd.text)}</span>` : ''}</span>` }).join('')}</span></div>`
+            return `<div class="prow" data-go="${esc(href({ p: p.id, s: q.id }))}"><span class="mono no rq">RQ${m.questions(p.ref).indexOf(q) + 1}</span><span>${esc(labelOf(q))} <span class="tiny ${gl.needsEvidence ? 'lc-warn' : gl.toConfirm ? 'lc-info' : 'lc-muted'}">${gl.needsEvidence ? '! needs evidence' : gl.toConfirm ? '? which result answers it' : `${Q_GLYPH[q.status]} ${esc(Q_STATUS[q.status]).toLowerCase()}`}</span></span>
+              <span class="xs">${m.live([...m.experiments(q.ref), ...m.live(m.subQuestions(q.ref)).flatMap((sq) => m.experiments(sq.ref))]).map((x) => { const dd = isOpen(x) ? due(x.due) : null; return `<span class="xchip st-${esc(x.status)}" title="${esc(x.title)}">${X_GLYPH[x.status]}${dd ? ` <span class="${dd.cls}">${esc(dd.text)}</span>` : ''}</span>` }).join('')}</span></div>`
           }).join('') || '<div class="lc-muted" style="padding:10px 12px">No research questions yet.</div>'}
         </section>`
       }).join('')}
@@ -696,7 +758,10 @@ export function mountPage(el, lc, { query = {} } = {}) {
     if (ui.sel && !rec(ui.sel)) { ui.sel = null; ui.draft = null }
     try { el.innerHTML = p ? projectView(p) : overview() } catch (e) { el.innerHTML = `<p class="lc-danger">${esc(e.message)}</p>` }
     for (const box of el.querySelectorAll('[data-csv]')) loadCsv(box.dataset.csv)
+    for (const t of el.querySelectorAll('.side .f textarea')) fit(t)
   }
+  /** Grow a text box to show all its text: no hidden overflow (also where field-sizing isn't supported). */
+  function fit(t) { if (!t.isConnected || !t.offsetParent) return; t.style.height = 'auto'; t.style.height = `${t.scrollHeight + 2}px` }
   const soon = () => { if (busy()) { dirty = true; return } render() }
   const fail = (e) => lc.ui.toast(e?.message ?? String(e))
   const focusSoon = (sel) => setTimeout(() => el.querySelector(sel)?.focus(), 0)
@@ -779,6 +844,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
       else if (act === 'add-x') startAdd('x', t.dataset.ref)
       else if (act === 'toggle-ev') { ui.showEv = !ui.showEv; render() }
       else if (act === 'more') { ui.more = !ui.more; render() }
+      else if (act === 'show-arch') { ui.showArch = !ui.showArch; render() }
+      else if (act === 'archive' && r) { const on = !r.archived; m.setArchived(r, on); if (on) ui.showArch = true; render() }
       else if (act === 'close') { ui.sel = null; render() }
       else if (act === 'new-table') { ui.draft = { ref: t.dataset.ref, editRef: null, title: '', text: '' }; render(); focusSoon('[data-draft="text"]') }
       else if (act === 'edit-table' && r) { ui.draft = { ref: m.parentRef(r), editRef: r.ref, title: r.title, text: toTsv(r.rows ?? []) }; render(); focusSoon('[data-draft="text"]') }
@@ -894,6 +961,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
   el.addEventListener('keydown', onKey)
   el.addEventListener('change', onChange)
   el.addEventListener('input', onInput)
+  el.addEventListener('input', (e) => { if (e.target.tagName === 'TEXTAREA' && e.target.closest('.side .f')) fit(e.target) })
+  el.addEventListener('toggle', (e) => { if (e.target.tagName === 'DETAILS') for (const t of e.target.querySelectorAll('textarea')) fit(t) }, true)
   el.addEventListener('paste', onPaste)
   el.addEventListener('focusout', onFocusOut)
   for (const ev of ['dragover', 'dragleave', 'drop']) el.addEventListener(ev, onDrag)
@@ -913,7 +982,7 @@ export function mountTodayCard(el, lc) {
     const d = next ? due(next.x.due) : null
     el.innerHTML = `<div class="lc-card" style="cursor:pointer" data-go="${esc(next ? href({ p: next.p.id, s: next.x.id }) : PAGE)}">
       <div class="lc-label">Research lab · ${running} running</div>
-      ${next ? `<div class="lc-row"><span class="lc-grow">${esc(next.x.title)}</span><span class="lc-mono ${d.cls}">${esc(d.text)}</span></div><div class="lc-muted lc-small">${esc(next.q.title)}</div>` : `<div class="lc-muted lc-small">${open.length} open experiments, none with a due date</div>`}
+      ${next ? `<div class="lc-row"><span class="lc-grow">${esc(labelOf(next.x))}</span><span class="lc-mono ${d.cls}">${esc(d.text)}</span></div><div class="lc-muted lc-small">${esc(labelOf(next.q))}</div>` : `<div class="lc-muted lc-small">${open.length} open experiments, none with a due date</div>`}
     </div>`
   }
   const click = (e) => { const t = e.target.closest('[data-go]'); if (t) lc.ui.navigate(t.dataset.go) }

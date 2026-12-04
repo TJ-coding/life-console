@@ -70,10 +70,43 @@ export function makeModel(lc) {
     projectExperiments(projectRef) {
       return m.allQuestions(projectRef).flatMap((q) => m.experiments(q.ref).map((x) => ({ x, q })))
     },
+    /**
+     * Archived: set aside (asked once, no longer part of the paper), kept with its results but off the map, the
+     * table, Today and Deadlines. A question's archiving covers its sub-questions and experiments: they are shelved.
+     */
+    shelved(r) {
+      for (let at = r, n = 0; at && n < 4; at = d.get(parentRef(at)), n++) {
+        if (at.type === T.project) return false
+        if (at.archived) return true
+      }
+      return false
+    },
+    /** What is on the map: not archived (its parents are checked by the caller walking down from them). */
+    live: (rows) => rows.filter((r) => !r.archived),
+    /** A project's archived questions and experiments, outermost only (an archived question's kids go with it). */
+    archived(projectRef) {
+      const out = []
+      for (const q of m.questions(projectRef)) {
+        if (q.archived) { out.push(q); continue }
+        for (const sq of m.subQuestions(q.ref)) {
+          if (sq.archived) { out.push(sq); continue }
+          out.push(...m.experiments(sq.ref).filter((x) => x.archived))
+        }
+        out.push(...m.experiments(q.ref).filter((x) => x.archived))
+      }
+      return out
+    },
+    /** Archive or restore; the deadlines of the experiments it covers follow. */
+    setArchived(r, on) {
+      d.update(r.ref, { archived: !!on })
+      const xs = r.type === T.experiment ? [r] : [...m.experiments(r.ref), ...m.subQuestions(r.ref).flatMap((sq) => m.experiments(sq.ref))]
+      for (const x of xs) m.syncDeadline(d.get(x.ref))
+      return d.get(r.ref)
+    },
     /** Open experiments everywhere, soonest due first (undated last), with their question and project. */
     openExperiments() {
       const out = []
-      for (const p of m.projects()) for (const q of m.allQuestions(p.ref)) for (const x of m.experiments(q.ref)) if (isOpen(x)) out.push({ x, q, p })
+      for (const p of m.projects()) for (const q of m.allQuestions(p.ref)) for (const x of m.experiments(q.ref)) if (isOpen(x) && !m.shelved(x)) out.push({ x, q, p })
       return out.sort((a, b) => (a.x.due || '9999').localeCompare(b.x.due || '9999') || byOrder(a.x, b.x))
     },
     /** The Strategy plan a project serves (its ref), if any. */
@@ -106,6 +139,7 @@ export function makeModel(lc) {
       return x
     },
     update(r, patch) {
+      if ('archived' in patch && Object.keys(patch).length === 1) return m.setArchived(r, patch.archived)
       const next = d.update(r.ref, patch)
       if (r.type === T.experiment || next.type === T.experiment) {
         if ('status' in patch) d.update(r.ref, { done: patch.status === 'done' })
@@ -166,7 +200,7 @@ export function makeModel(lc) {
      */
     syncDeadline(x) {
       if (!x) return
-      const want = x.due && isOpen(x) ? { title: `Experiment: ${x.title}`.slice(0, 120), due: `${x.due}T23:59` } : null
+      const want = x.due && isOpen(x) && !m.shelved(x) ? { title: `Experiment: ${x.title}`.slice(0, 120), due: `${x.due}T23:59` } : null
       let have = x.deadlineRef ? d.get(x.deadlineRef) : null
       if (have && (!want || have.title !== want.title || have.due !== want.due || have.done)) {
         try { d.delete(x.deadlineRef) } catch { /* someone else's: leave it */ }
@@ -259,12 +293,13 @@ export function cleanRows(rows) {
  * can see where they stand, and openSubs flags one marked answered while a sub-question is still open or testing.
  */
 export function questionGlance(m, q) {
-  const xs = m.experiments(q.ref)
+  // archived ones are set aside: they count for nothing
+  const xs = m.experiments(q.ref).filter((x) => !x.archived)
   const ev = m.supporting(q.ref)
-  const subs = m.subQuestions(q.ref)
+  const subs = m.subQuestions(q.ref).filter((s) => !s.archived)
   const subsDone = subs.filter((s) => s.status === 'answered' || s.status === 'dropped').length
   // experiments under it (and its sub-questions', and those that also answer it) that have an outcome
-  const under = [...xs, ...subs.flatMap((sq) => m.experiments(sq.ref)), ...(m.alsoExperiments?.(q.ref) ?? [])]
+  const under = [...xs, ...subs.flatMap((sq) => m.experiments(sq.ref)), ...(m.alsoExperiments?.(q.ref) ?? [])].filter((x) => !x.archived)
   const unbacked = q.status === 'answered' && ev.length === 0
   const outcomes = unbacked && under.some((x) => x.outcome)
   return {

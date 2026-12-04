@@ -7,13 +7,17 @@ does: use it in notes you keep. A label that moved since you were shown it is re
 it moved. Creating records returns their labels and #ids.
 - lab.Project {title, stage: idea|active|paused|done, aim?, venue?, due? YYYY-MM-DD, order}
     optional link: Project serves core.Plan/SP-01 (a Strategy plan; read_plan shows a plan's goals and dates)
-- lab.Question {title, status: open|testing|answered|dropped, why?, answer?, order}
+A question or experiment has three forms: label (≤ 7 words, the name on the map), points (its logic as short
+bullets, one per line; the page shows the label over them) and title (the full wording). Fill all three.
+archived: true sets one aside (asked once, no longer part of the paper): kept, but off the map, Today and Deadlines,
+with everything under it. Archive rather than delete; leave archived ones alone unless the person asks.
+- lab.Question {label, points, title, status: open|testing|answered|dropped, why?, answer?, archived?, order}
     link: Question partOf Project (RQ1), or partOf another Question for a sub-question (RQ1a, RQ1b; one level only;
     EX1.1 is RQ1's own experiment, EX1a.1 one under RQ1a).
     A question's status is always set by hand, sub-questions or not: the brief flags one marked answered while a
     sub-question is still open, or with no result backing it; if its experiments have outcomes, it lists it to
     confirm with the person instead (which result answers it is their call).
-- lab.Experiment {title, status: idea|planned|running|waiting|analysing|done|abandoned, start?, due? YYYY-MM-DD,
+- lab.Experiment {label, points, title, archived?, status: idea|planned|running|waiting|analysing|done|abandoned, start?, due? YYYY-MM-DD,
     hypothesis?, iv? (what varies), dv? (what is measured), controls? (baselines), method?, success? (success if),
     outcome?: supports|refutes|inconclusive, results? (what happened), log?: [{id, at: ISO time, text}] newest first,
     waitingOn? (what a waiting experiment waits for: a job, data, a reply), caveat? (what limits how far its results
@@ -51,13 +55,13 @@ export const BRIEF = {
   title: 'Research lab',
   levels: [
     { type: 'lab.Project', prefix: 'RP', title: 'projects', fields: { aim: 'aim', stage: 'stage', venue: 'venue', due: 'target date' } },
-    { type: 'lab.Question', prefix: 'RQ', title: 'research questions', status: 'status', closed: ['answered', 'dropped'], nest: 1, fields: { why: 'why it matters', answer: 'answer' }, watch: ['status', 'answer'] },
+    { type: 'lab.Question', prefix: 'RQ', title: 'research questions', status: 'status', closed: ['answered', 'dropped'], nest: 1, fields: { label: 'label', points: 'points', archived: 'archived', why: 'why it matters', answer: 'answer' }, watch: ['status', 'answer'] },
     {
       type: 'lab.Experiment', prefix: 'EX', title: 'experiments', status: 'status', closed: ['done', 'abandoned'], due: 'due', log: 'log', also: 'serves',
       // what makes a link to it from another extension (a paper's claim) stale
       watch: ['outcome', 'results', 'caveat'],
       fields: {
-        waitingOn: 'waiting on', caveat: 'caveat', hypothesis: 'hypothesis', dv: 'measures', iv: 'varies', controls: 'baselines', method: 'method', success: 'success if',
+        label: 'label', points: 'points', archived: 'archived', waitingOn: 'waiting on', caveat: 'caveat', hypothesis: 'hypothesis', dv: 'measures', iv: 'varies', controls: 'baselines', method: 'method', success: 'success if',
         start: 'start', due: 'due', repo: 'repo', branch: 'branch', folder: 'folder', output: 'output', jobs: 'jobs', outcome: 'outcome', results: 'what happened',
       },
     },
