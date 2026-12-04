@@ -40,7 +40,6 @@ with everything under it. Archive rather than delete; leave archived ones alone 
     Mark that it answers a question with answers: ['RQ1'] (or the link Evidence supports Question), only if the
     person agrees it does. read_extension_file shows a stored figure back, to check it renders. Deleting a result
     record deletes its file; extension_files marks files no record uses (remove_extension_file).
-- A next step: add_task, then link it: {op:'link', from:'core.Todo/T-12', link:'serves', to:'EX1.2'}.
 Log what you did as you go: {op:'append', ref:'EX1.2', field:'log', text:'…'}; add at: 'YYYY-MM-DD' (or an ISO time)
 for work done earlier. A wrong entry: {op:'edit_entry', ref:'EX1.2', field:'log', id:'<its [id] in the brief>',
 at:'YYYY-MM-DD', text?:'…'} or delete_entry. Set status as work moves (planned → running → waiting/analysing → done). When an experiment

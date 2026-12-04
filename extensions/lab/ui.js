@@ -211,7 +211,7 @@ export const STYLES = `
 .lab .node .sub { font-size: 12px; color: var(--muted); }
 .lab .node .r.top { align-items: flex-start; }
 .lab .nmw { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.lab .nmw .lbl { font-weight: 600; font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.lab .nmw .lbl { font-weight: 600; font-size: 13.5px; line-height: 1.35; overflow-wrap: break-word; hyphens: auto; }
 .lab ul.pts { margin: 2px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; line-height: 1.4; }
 .lab ul.pts li::marker { color: var(--muted); }
 .lab .ttab .nmw { cursor: pointer; padding: 2px 4px; }
@@ -399,7 +399,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
   const view = query.v === 'table' ? (query.t === 'split' ? 'split' : 'cascade') : query.v === 'book' ? 'book' : 'map'
   const vq = (v) => (v === 'map' ? {} : v === 'book' ? { v: 'book' } : { v: 'table', t: v === 'split' ? 'split' : '' })
   const viewQ = () => vq(view)
-  const ui = { sel: null, reveal: new Set(), draft: null, showEv: false, showSteps: false, cw: 0, bookX: '', bookF: '', bookDate: '', more: false, newProject: false, addingX: null, addingSub: null, menu: null }
+  const ui = { sel: null, reveal: new Set(), draft: null, showEv: false, cw: 0, bookX: '', bookF: '', bookDate: '', more: false, newProject: false, addingX: null, addingSub: null, menu: null }
   // the items whose details are open (see EXPANDED)
   const expanded = EXPANDED
   const saveOpen = () => {}
@@ -485,8 +485,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
 
   /**
    * The map: the cascading research diagram, as Strategy's cascading goal diagram, top-down. The aim on top, research
-   * questions under it, sub-questions under those, then the experiments in a row, each with its next steps hanging
-   * under it. Thin straight connectors with right-angle turns (a bus from each parent to its children). x and widths
+   * questions under it, sub-questions under those, then the experiments in a row (their results' thumbnails under them,
+   * with Evidence on). Thin straight connectors with right-angle turns (a bus from each parent to its children). x and widths
    * are set here; heights are the nodes' own (nothing is cut), so rows are placed after drawing (placeMap).
    */
   const MAPGAP = { slot: 14, group: 30, row: 36, lbl: 18 }
@@ -553,25 +553,20 @@ export function mountPage(el, lc, { query = {} } = {}) {
       const d = isOpen(xx) ? due(xx.due) : null
       const dz = xx.design?.rows ? xx.design : null
       return `<div class="cnode x st-${esc(xx.status)}${ui.sel === xx.ref ? ' sel' : ''}" data-row="3" data-l="${left}" data-w="${w}" data-id="${esc(xx.ref)}" data-sel="${esc(xx.ref)}" tabindex="0">
-        <div class="r top">${tog(xx)}<span class="mono no">${no.get(xx.ref)}</span><div class="nmw">${named(xx, isExp(xx.ref))}</div><span class="pill ${pillCls(xx)}" title="${esc(X_STATUS[xx.status] ?? '')}">${xPct(xx)}% ${X_GLYPH[xx.status] ?? ''}</span></div>
+        <div class="r top">${tog(xx)}<span class="mono no">${no.get(xx.ref)}</span><div class="nmw">${named(xx, isExp(xx.ref))}</div></div>
         <div class="r tiny meta"><span class="st st-${esc(xx.status)}">${esc((X_STATUS[xx.status] ?? '').toLowerCase())}${xx.status === 'waiting' && xx.waitingOn ? ` · ${esc(xx.waitingOn)}` : ''}</span>${outcome(xx)}
           ${d ? `<span class="mono ${d.cls}">${icon('alarm', 'sm')}${esc(d.text)}</span>` : ''}${xx.caveat && !(isExp(xx.ref)) ? `<span class="lc-warn" title="Caveat: ${esc(xx.caveat)}">⚠</span>` : ''}<span class="spacer"></span>
           ${dz ? `<span class="mono lc-muted" title="Plan table: runs with every measure filled">${icon('table', 'sm')}${runsDone(dz)}/${dz.rows.length}</span>` : ''}
-          ${m.alsoFor(xx).length && (isExp(xx.ref)) ? `<span class="mono lc-muted" title="Also answers">+${m.alsoFor(xx).map((r) => esc(no.get(r) ?? '')).join(',')}</span>` : ''}</div>
+          <span class="pill ${pillCls(xx)}" title="${esc(X_STATUS[xx.status] ?? '')}">${xPct(xx)}% ${X_GLYPH[xx.status] ?? ''}</span>${m.alsoFor(xx).length && (isExp(xx.ref)) ? `<span class="mono lc-muted" title="Also answers">+${m.alsoFor(xx).map((r) => esc(no.get(r) ?? '')).join(',')}</span>` : ''}</div>
         ${xx.caveat ? (isExp(xx.ref) ? `<div class="tiny lc-warn">⚠ ${esc(xx.caveat)}</div>` : '') : ''}
       </div>`
     }
-    /** What hangs under an experiment: its next steps (and results, with Evidence on). */
+    /** What hangs under an experiment: its results' thumbnails, with Evidence on. */
     const block = (xx, left, w) => {
-      const todos = ui.showSteps ? m.todos(xx) : []
-      const open = todos.filter((t) => !t.done)
       const evs = ui.showEv ? m.evidence(xx.ref) : []
-      if (!ui.showSteps && !evs.length) return ''
+      if (!evs.length) return ''
       return `<div class="cblock" data-under="${esc(xx.ref)}" data-l="${left + 10}" data-w="${w - 10}">
-        ${open.slice(0, 3).map((t) => `<div class="step" title="${esc(t.title)}">☐ <span>${esc(t.title)}</span></div>`).join('')}
-        ${open.length > 3 ? `<div class="step lc-muted" data-sel="${esc(xx.ref)}">+${open.length - 3} more</div>` : ''}
-        ${evs.length ? `<div class="thumbs">${evs.slice(0, 6).map((e) => (isImage(e) ? `<img src="${esc(thumb(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="fx">${esc(extOf(e).slice(0, 5))}</span>`)).join('')}</div>` : ''}
-        ${ui.showSteps ? `<div class="r step-foot">${todos.length - open.length ? `<span class="tiny lc-muted mono">✓ ${todos.length - open.length} done</span>` : !open.length && isOpen(xx) ? '<span class="tiny lc-muted">No next steps</span>' : ''}<span class="spacer"></span>${isOpen(xx) ? `<button class="addx" data-act="step" data-ref="${esc(xx.ref)}" title="Add a next step (it goes on your todos)">+ step</button>` : ''}</div>` : ''}
+        <div class="thumbs">${evs.slice(0, 6).map((e) => (isImage(e) ? `<img src="${esc(thumb(e.fileId))}" alt="${esc(e.title)}" loading="lazy">` : `<span class="fx">${esc(extOf(e).slice(0, 5))}</span>`)).join('')}</div>
       </div>`
     }
     const slotEl = (s, left, w, parent) => {
@@ -703,7 +698,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
         <td>${cellTa(x, 'success', 'Success if…')}</td>
         <td><div class="tb">${date(x, 'start')}<span class="lc-muted">→</span>${date(x, 'due')}</div></td>
         <td>${xStat(x)}</td>${pctTd(xPct(x))}
-        <td>${acts(x, `<button class="lc-btn sm icon-only" data-act="step" data-ref="${esc(x.ref)}" title="Add a next step (on your todos)">${icon('add_task', 'sm')}</button>`)}</td></tr>`
+        <td>${acts(x, ``)}</td></tr>`
       const alsoRow = (x, depth) => `<tr class="tx also${sel(x)}"><td colspan="6"><div class="nm-cell" style="padding-left:${depth * 20}px">${num(x, '↳ ')}<span class="lc-muted">${esc(labelOf(x))}</span> <span class="tiny lc-muted">· under ${esc(no.get(m.parentRef(x)) ?? '')}, also answers this</span></div></td></tr>`
       const qRow = (q, depth) => {
         const dd = qDue(q) ? due(qDue(q)) : null
@@ -851,7 +846,6 @@ export function mountPage(el, lc, { query = {} } = {}) {
     const also = m.alsoFor(x).map(rec).filter(Boolean)
     const allQs = m.allQuestions(p.ref).filter((qq) => !m.shelved(qq) || qq.ref === m.parentRef(x))
     const evs = m.evidence(x.ref)
-    const todos = m.todos(x)
     const d = isOpen(x) ? due(x.due) : null
     const showResult = ['running', 'analysing', 'done'].includes(x.status) || x.outcome || x.results || evs.length || ui.draft?.ref === x.ref || ui.reveal.has(`${x.id}:result`)
     const log = x.log ?? []
@@ -878,10 +872,6 @@ export function mountPage(el, lc, { query = {} } = {}) {
       <div class="sec"><div class="h">Log</div>
         <input class="ghost" data-add="log" data-ref="${esc(x.ref)}" placeholder="What did you do? (Enter)" aria-label="Log entry">
         ${log.length ? `<ul class="log">${log.slice(0, ui.reveal.has(`${x.id}:alllog`) ? 300 : 3).map((e) => `<li>${ui.logDate === `${x.id}:${e.id}` ? `<input type="date" class="ghost mono tiny" data-logdate="${esc(e.id)}" data-ref="${esc(x.ref)}" value="${esc(localDay(e.at))}" max="${todayISO()}" aria-label="Date of this entry">` : `<button class="addx mono tiny lc-muted logday" data-act="logdate" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="${esc(localDay(e.at))}: click to change the date">${esc(localDay(e.at).slice(5).replace('-', '/'))}</button>`}<span style="flex:1">${esc(e.text)}</span><button class="addx" data-act="unlog" data-ref="${esc(x.ref)}" data-id="${esc(e.id)}" title="Remove">×</button></li>`).join('')}</ul>${log.length > 3 && !ui.reveal.has(`${x.id}:alllog`) ? `<button class="addx" data-reveal="alllog" data-ref="${esc(x.ref)}">Show all ${log.length}</button>` : ''}` : ''}
-      </div>
-      <div class="sec"><div class="h">Next steps <span class="spacer"></span><span style="text-transform:none;letter-spacing:0">on your todos</span></div>
-        ${todos.map((t) => `<div class="tiny" style="${t.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${t.done ? '☑' : '☐'} ${esc(t.title)}</div>`).join('')}
-        <input class="ghost" data-add="todo" data-ref="${esc(x.ref)}" placeholder="+ Next step (Enter)" aria-label="Next step">
       </div>
       <div class="sec"><div class="h">Answers <span class="spacer"></span><span style="text-transform:none;letter-spacing:0">one experiment, several questions</span></div>
         <div class="chips">
@@ -1008,7 +998,7 @@ export function mountPage(el, lc, { query = {} } = {}) {
             ${view === 'cascade' || view === 'split' ? `<div class="seg" role="group" aria-label="Table layout"><button class="${view === 'cascade' ? 'on' : ''}" aria-pressed="${view === 'cascade'}" data-act="view" data-v="cascade" title="One table, sub-questions and experiments indented under their question">Cascade</button><button class="${view === 'split' ? 'on' : ''}" aria-pressed="${view === 'split'}" data-act="view" data-v="split" title="A table of questions and a table of experiments">Decomposed</button></div>` : ''}
             <span class="spacer"></span>
             ${view !== 'book' ? (() => { const all = m.live(m.allQuestions(p.ref)).flatMap((q) => [q, ...m.live(m.experiments(q.ref))]); const any = all.some((r) => isExp(r.ref)); return `<button class="lc-btn sm" data-act="${any ? 'collapse-all' : 'expand-all'}" title="${any ? 'Close every item\'s details' : 'Open every item\'s details'}">${icon(any ? 'unfold_less' : 'unfold_more', 'sm')} ${any ? 'Collapse all' : 'Expand all'}</button>` })() : ''}
-            ${view === 'map' ? `<button class="lc-btn sm${ui.showSteps ? ' btn-on' : ''}" data-act="toggle-steps" title="Show each experiment's next steps">${icon('checklist', 'sm')} Next steps</button><button class="lc-btn sm${ui.showEv ? ' btn-on' : ''}" data-act="toggle-ev" title="Show each experiment's figures and files">${icon('image', 'sm')} Evidence</button>` : ''}
+            ${view === 'map' ? `<button class="lc-btn sm${ui.showEv ? ' btn-on' : ''}" data-act="toggle-ev" title="Show each experiment's figures and files">${icon('image', 'sm')} Evidence</button>` : ''}
             ${view !== 'book' ? '<button class="lc-btn sm" data-act="add-q">+ RQ</button>' : ''}
           </div>
           ${view === 'book' ? `<div class="board">${bookView(p)}</div>` : view === 'map' || !m.live(m.questions(p.ref)).length ? `<div class="canvas board">${mapView(p)}</div>` : `<div class="board tview">${tableView(p)}</div>`}
@@ -1196,8 +1186,6 @@ export function mountPage(el, lc, { query = {} } = {}) {
         for (const x of all) { if (act === 'expand-all') expanded.add(x.ref); else expanded.delete(x.ref) }
         saveOpen(); render()
       }
-      else if (act === 'toggle-steps') { ui.showSteps = !ui.showSteps; render() }
-      else if (act === 'step' && r) { ui.sel = r.ref; render(); focusSoon('.side [data-add="todo"]') }
       else if (act === 'book-add') addBookEntry()
       else if (act === 'show-arch') { ui.showArch = !ui.showArch; render() }
       else if (act === 'archive' && r) { const on = !r.archived; m.setArchived(r, on); if (on) ui.showArch = true; render() }
@@ -1295,9 +1283,8 @@ export function mountPage(el, lc, { query = {} } = {}) {
         ui.sel = x.ref; render(); focusCard(x.ref); return
       }
       if (kind === 'log') m.addLog(rec(t.dataset.ref), v)
-      if (kind === 'todo') { m.addTodo(rec(t.dataset.ref), v); lc.ui.toast('Added to your todos') }
       render()
-      if (kind === 'log' || kind === 'todo') focusSoon(`[data-add="${kind}"]`)
+      if (kind === 'log') focusSoon(`[data-add="${kind}"]`)
     } catch (err) { fail(err) }
   }
   function addBookEntry() {
